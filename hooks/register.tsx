@@ -1,8 +1,10 @@
 // « Ce que fait Claude » : un panneau qui observe seulement.
 // Aucun hook ne bloque, ne réécrit, n'envoie ni ne supprime quoi que ce soit :
 // chaque tool.call passe `e` tel quel à next(e) et rend son résultat intact.
+// Seuls les boutons voix agissent, et seulement quand on appuie dessus : écouter au
+// micro puis envoyer la phrase, ou lire les réponses à voix haute (MCP « voix »).
 import { atom, read, update } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import type { Action, Humeur } from '../types'
 
@@ -15,6 +17,11 @@ const humeur = atom({ plugin: 'robot-activite', key: 'humeur' } as const, 'dort'
 const actions = atom({ plugin: 'robot-activite', key: 'actions' } as const, [] as Action[], {
   shape: 'actions-1',
 })
+// Lire les réponses de Claude à voix haute (MCP voix, outil speak).
+const voixLue = atom({ plugin: 'robot-activite', key: 'voixLue' } as const, false, { shape: 'voixLue-1' })
+
+// Le serveur MCP de voix locale (~/mcp/voix) : listen, speak.
+const SERVEUR_VOIX = 'voix'
 
 // ───────────────────────── Le robot, en formes vectorielles ─────────────────────────
 // Une seule géométrie (viewBox 64×64) sert à la fois au SVG animé (bureau, VS Code,
@@ -37,6 +44,8 @@ const VERRE = '#9FD3F0'
 const PAPIER = '#FAF7F0'
 const CRAYON = '#F5C542'
 const BLEU_Z = '#8FA3FF'
+const ROUGE = '#FF4D4D'
+const VERT = '#4CC38A'
 const OMBRE = '#00000033'
 const NB_IMAGES = 8
 
@@ -174,6 +183,41 @@ function image(h: Humeur, t: number): Forme[] {
         ...decaler([...tete([]), ...jumelles], tourne, 0),
         ...bras(16, 41, 20 + tourne, 29),
         ...bras(48, 41, 44 + tourne, 29),
+      ]
+    }
+    case 'ecoute': {
+      // un casque sur la tête, l'antenne rouge qui clignote (« j'enregistre »),
+      // une main sur l'écouteur et deux petits égaliseurs qui dansent
+      const hauteurs = [3, 7, 5, 9, 4, 8, 6, 2]
+      const barres: Forme[] = []
+      for (let i = 0; i < 2; i++) {
+        const g = hauteurs[(t + i * 3) % NB_IMAGES] ?? 4
+        const d = hauteurs[(t + i * 3 + 4) % NB_IMAGES] ?? 4
+        barres.push(rect(1 + i * 3, 23 - g / 2, 2, g, VERT, 1))
+        barres.push(rect(58 + i * 3, 23 - d / 2, 2, d, VERT, 1))
+      }
+      const penche = t % 4 < 2 ? 0 : 1
+      return [
+        ombre(14),
+        ...corps(),
+        ...decaler(
+          [
+            ...tete(yeuxOuverts(1, -1), t % 2 === 0 ? ROUGE : ORANGE_FONCE),
+            trait(11, 20, 15, 9, 2.5, GRIS),
+            trait(15, 9, 49, 9, 2.5, GRIS),
+            trait(49, 9, 53, 20, 2.5, GRIS),
+            rect(8, 16, 7, 13, GRIS, 3),
+            rect(49, 16, 7, 13, GRIS, 3),
+            rect(10, 19, 3, 7, ORANGE_FONCE, 1),
+            rect(51, 19, 3, 7, ORANGE_FONCE, 1),
+            { k: 'ellipse', x: 32, y: 28, rx: 2.5, ry: 1.5, c: OEIL },
+          ],
+          0,
+          penche,
+        ),
+        ...bras(16, 41, 13, 52),
+        ...bras(48, 41, 55, 30 + penche),
+        ...barres,
       ]
     }
     case 'joie': {
@@ -334,6 +378,13 @@ function domaine(url: unknown): string {
   }
 }
 
+// « mcp__voix__listen » → 'listen' (tolère un serveur nommé autrement mais contenant « voix » ou « voice »)
+function outilVoix(outil: string): string | undefined {
+  const [prefixe, serveur, action] = outil.split('__')
+  if (prefixe !== 'mcp' || !serveur || !/voix|voice/i.test(serveur)) return undefined
+  return action
+}
+
 type Decrit = { icone: string; texte: string; humeur?: Humeur }
 
 function decrire(outil: string, e: Record<string, unknown>): Decrit {
@@ -380,6 +431,11 @@ function decrire(outil: string, e: Record<string, unknown>): Decrit {
     case 'Artifact':
       return { icone: '🖼️', texte: 'Je prépare une page à partager', humeur: 'ecrit' }
     default: {
+      const voix = outilVoix(outil)
+      if (voix === 'listen')
+        return { icone: '🎤', texte: "Je t'écoute au micro", humeur: 'ecoute' }
+      if (voix === 'speak')
+        return { icone: '🔊', texte: `Je parle : « ${court(e.text, 34)} »` }
       if (outil.startsWith('mcp__')) {
         const morceaux = outil.split('__')
         const service = (morceaux[1] ?? '').replace(/^claude_ai_/, '').replace(/_/g, ' ')
@@ -403,14 +459,90 @@ const LEGENDES: Record<Humeur, string> = {
   ecrit: "J'écris",
   cherche: 'Je cherche',
   joie: "J'ai terminé !",
+  ecoute: "Je t'écoute…",
+}
+
+function texteMcp(r: { content: readonly unknown[] }): string {
+  return r.content
+    .map(b => (b && typeof b === 'object' && 'text' in b && typeof b.text === 'string' ? b.text : ''))
+    .join(' ')
+    .trim()
+}
+
+// Une réponse écrite rendue lisible à l'oral : sans code, sans markdown, pas trop longue.
+function pourLOral(texte: string, max = 700): string {
+  const s = texte
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*[#>|-]+\s*/gm, '')
+    .replace(/[*_~]+/g, '')
+    .replace(/https?:\/\/\S+/g, 'un lien')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (s.length <= max) return s
+  const coupe = s.slice(0, max)
+  const fin = Math.max(coupe.lastIndexOf('. '), coupe.lastIndexOf('! '), coupe.lastIndexOf('? '))
+  return fin > max / 3 ? coupe.slice(0, fin + 1) : coupe + '…'
 }
 
 // ───────────────────────────────────── Les hooks ─────────────────────────────────────
 
-export const register: Register = on => {
-  let image0 = 0
-  let finJoie: { cancel: () => void } | undefined
+// État du module (repart à zéro à chaque rechargement, ce qui est voulu).
+let image0 = 0
+let finJoie: { cancel: () => void } | undefined
+let enEcoute = false
 
+let compteur = 0
+async function noter($: EngineInterface, icone: string, texte: string): Promise<void> {
+  const maintenant = await $.clock.now()
+  const quand = heure(maintenant)
+  const id = `voix-${maintenant}-${compteur++}`
+  await update($, actions, liste => [...liste, { id, icone, texte, heure: quand }].slice(-100))
+}
+
+// Le bouton « Parler à Claude » : écoute au micro (MCP voix), puis envoie ce qui a été dit.
+async function parler($: EngineInterface): Promise<void> {
+  if (enEcoute) return
+  enEcoute = true
+  try {
+    finJoie?.cancel()
+    const branche = await $.mcp.connect(SERVEUR_VOIX)
+    if (!branche.isConnected) {
+      await noter($, '⚠️', `Le micro n'est pas disponible (MCP « ${SERVEUR_VOIX} » non connecté)`)
+      return
+    }
+    await update($, humeur, () => 'ecoute' as Humeur)
+    await noter($, '🎤', "Je t'écoute… parle après le bip")
+    const r = await $.mcp.call(branche.server, 'listen', {})
+    const dit = texteMcp(r)
+    if (r.isError) {
+      await noter($, '⚠️', `Le micro a eu un souci : ${court(dit, 40)}`)
+    } else if (dit === '' || dit.startsWith('(')) {
+      await noter($, '🙉', "Je n'ai rien entendu")
+    } else {
+      await noter($, '🗣️', `Tu as dit : « ${court(dit, 50)} »`)
+      void $.prompt.submit({ text: dit, asUser: true })
+    }
+  } catch {
+    await noter($, '⚠️', 'Le micro ne répond pas').catch(() => undefined)
+  } finally {
+    enEcoute = false
+    await update($, humeur, h => (h === 'ecoute' ? 'dort' : h)).catch(() => undefined)
+  }
+}
+
+async function lireAVoixHaute($: EngineInterface): Promise<void> {
+  const messages = await $.session.messages()
+  const derniere = [...messages].reverse().find(m => m.role === 'assistant' && m.text.trim() !== '')
+  const texte = derniere ? pourLOral(derniere.text) : ''
+  if (texte === '') return
+  const branche = await $.mcp.connect(SERVEUR_VOIX)
+  if (branche.isConnected) await $.mcp.call(branche.server, 'speak', { text: texte })
+}
+
+
+export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'ce-que-fait-claude',
@@ -444,7 +576,13 @@ export const register: Register = on => {
     } catch {
       // le panneau ne doit jamais gêner le travail
     }
-    return next(e)
+    if (outilVoix(e.tool) !== 'listen') return next(e)
+    // Claude écoute lui-même au micro : le robot garde son casque jusqu'à la fin de l'écoute.
+    try {
+      return await next(e)
+    } finally {
+      await update($, humeur, h => (h === 'ecoute' ? 'dort' : h)).catch(() => undefined)
+    }
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -459,6 +597,7 @@ export const register: Register = on => {
           )
           finJoie?.cancel()
           finJoie = $.clock.after(6000, () => void update($, humeur, x => (x === 'joie' ? 'dort' : x)))
+          if (await read($, voixLue)) void lireAVoixHaute($).catch(() => undefined)
         } else {
           await update($, humeur, () => 'dort' as Humeur)
         }
@@ -472,18 +611,22 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const etat = await read($, humeur)
     const liste = await read($, actions)
-    const place = Math.max(3, (e.viewport?.rows ?? 30) - 26)
+    const lue = await read($, voixLue)
+    const ecoute = etat === 'ecoute'
+    const place = Math.max(3, (e.viewport?.rows ?? 30) - 31)
+    const appuiParler = () => void parler($)
+    const appuiLire = () => void update($, voixLue, x => !x)
     const recentes = liste.slice(-place).reverse()
 
     if (e.surface === 'terminal') {
-      const { Box, Text: T, Raster } = $.ui.resolve(e)
+      const { Box, Text: T, Raster, Button: B } = $.ui.resolve(e)
       return (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="column" alignItems="center">
             <Raster key="robot" columns={COLS} rows={LIGNES} cells={robotCases(etat, image0)} />
             <T color="#E8762B" bold>{LEGENDES[etat]}</T>
           </Box>
-          <Box flexDirection="column">
+          <Box flexDirection="column" flexGrow={1}>
             {recentes.length === 0 && <T dimColor>Rien pour l'instant.</T>}
             {recentes.map(a => (
               <T wrap="truncate-end">
@@ -491,24 +634,34 @@ export const register: Register = on => {
               </T>
             ))}
           </Box>
+          <Box flexDirection="column">
+            <T dimColor>{'─'.repeat(40)}</T>
+            <B key="parler" hotkey="p" variant="primary" label={ecoute ? "🎤 Je t'écoute…" : '🎤 Parler à Claude'} onPress={appuiParler} />
+            <B key="lire" hotkey="v" dimColor={!lue} label={lue ? '🔊 Réponses lues : oui' : '🔇 Réponses lues : non'} onPress={appuiLire} />
+          </Box>
         </Box>
       )
     }
 
-    const { Box, Text, Svg } = $.ui.resolve(e)
+    const { Box, Text, Svg, Button } = $.ui.resolve(e)
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column" alignItems="center">
           <Svg source={robotSvg(etat)} alt={`Le robot : ${LEGENDES[etat]}`} width={160} height={160} isInteractive />
           <Text color="#E8762B" bold>{LEGENDES[etat]}</Text>
         </Box>
-        <Box flexDirection="column">
+        <Box flexDirection="column" flexGrow={1}>
           {recentes.length === 0 && <Text dimColor>Rien pour l'instant.</Text>}
           {recentes.map(a => (
             <Text wrap="truncate-end">
               <Text dimColor>{a.heure}</Text> {a.icone} {a.texte}
             </Text>
           ))}
+        </Box>
+        <Box flexDirection="column" gap={1}>
+          <Button key="parler" hotkey="p" variant="primary" label={ecoute ? "🎤 Je t'écoute…" : '🎤 Parler à Claude'} onPress={appuiParler} />
+          <Button key="lire" hotkey="v" variant="secondary" label={lue ? '🔊 Réponses lues : oui' : '🔇 Réponses lues : non'} onPress={appuiLire} />
+          <Text dimColor>Appuie, parle après le bip ; 1,5 s de silence et c'est envoyé.</Text>
         </Box>
       </Box>
     )

@@ -35,3 +35,50 @@ test('une lecture s’affiche en français, le robot lit, et l’outil tourne no
     await ui.unmount()
   }
 })
+
+test('le bouton « Parler à Claude » écoute au micro puis envoie ce qui a été dit', async ($, on) => {
+  const appels: string[] = []
+  const envoyes: string[] = []
+  on('clock.now', () => ({ value: 1763380800000 }))
+  on('mcp.connect', () => ({ value: { isConnected: true, server: 'voix' } }))
+  on('mcp.call', (_, e) => {
+    appels.push(e.tool)
+    return { value: { content: [{ type: 'text', text: 'Quelle heure est-il ?' }], isError: false } }
+  })
+  on('prompt.submit', (_, e) => {
+    envoyes.push(e.text)
+    return { text: e.text }
+  })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ key: 'parler' }))?.text).toContain('Parler à Claude')
+    await ui.unmount()
+  }
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'parler' })
+  for (let i = 0; i < 50 && envoyes.length === 0; i++) await ui.find({ key: 'parler' })
+  expect(appels).toContain('listen')
+  expect(envoyes).toEqual(['Quelle heure est-il ?'])
+  expect((await ui.find({ type: 'Text', text: /Tu as dit/ }))?.text).toContain('Quelle heure est-il ?')
+  await ui.unmount()
+})
+
+test('quand Claude écoute au micro, le robot met son casque', async ($, on) => {
+  let pendant = ''
+  on('clock.now', () => ({ value: 1763380800000 }))
+  on('tool.call', async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    pendant = (await ui.find({ type: 'Text', text: /écoute/ }))?.text ?? ''
+    await ui.unmount()
+    return { result: 'bonjour' }
+  })
+
+  // le serveur voix n'est pas dans les types générés quand il n'était pas connecté
+  await $.tool.call({ tool: 'mcp__voix__listen' } as never)
+  expect(pendant).toBe("Je t'écoute…")
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /repose/ }))?.text).toContain('Je me repose')
+  await ui.unmount()
+})

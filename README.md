@@ -10,14 +10,16 @@ En haut, un petit robot orange animé, dessiné en formes vectorielles :
 - il **lit avec une loupe** quand Claude lit un fichier ;
 - il **écrit avec un crayon** quand Claude crée ou modifie un fichier ;
 - il **cherche avec des jumelles** quand Claude fait une recherche ;
-- il **saute de joie** quand Claude a terminé.
+- il **saute de joie** quand Claude a terminé ;
+- il **met son casque** (antenne rouge qui clignote, égaliseurs qui dansent) quand le micro l'écoute.
 
 ![Le robot qui se repose, qui écrit, puis qui a terminé](docs/etats.png)
 
 En dessous, la liste des actions en français simple, avec une icône et l'heure, par exemple
 `📖 Je lis « devis.pdf »` ou `✏️ Je crée « recap.md »`.
 
-Le mod **observe seulement** : il ne bloque aucune action, n'envoie rien sur le réseau et ne supprime rien.
+Le mod **observe** : il ne bloque aucune action, n'envoie rien sur le réseau et ne supprime rien.
+Il n'agit que quand tu appuies sur l'un des boutons voix décrits plus bas.
 
 ## Installation
 
@@ -44,6 +46,19 @@ Sinon, tape `/ce-que-fait-claude` pour l'ouvrir.
 
 Sur le bureau, dans VS Code et sur mobile, le robot est un SVG animé. Le terminal n'affichant pas le SVG,
 le même dessin y est converti en pixels de couleur, animés quatre fois par seconde.
+
+## Parler à Claude (MCP `voix`)
+
+En bas du panneau, deux boutons utilisent un serveur MCP local nommé `voix`
+(outils `listen` et `speak`) :
+
+- **🎤 Parler à Claude** (touche `p` quand le panneau a le focus) : un bip, tu parles,
+  1,5 s de silence et ta phrase transcrite est envoyée à Claude comme si tu l'avais tapée ;
+- **🔇/🔊 Réponses lues** (touche `v`) : quand c'est sur « oui », chaque réponse de Claude
+  est lue à voix haute, sans le code ni la mise en forme.
+
+Le robot montre aussi qu'il écoute quand c'est Claude lui-même qui appelle l'outil `listen`.
+Sans serveur `voix` connecté, le bouton l'indique simplement dans la liste des actions.
 
 ## Licence
 

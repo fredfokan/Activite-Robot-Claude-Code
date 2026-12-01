@@ -1,4 +1,4 @@
-export type Humeur = 'dort' | 'lit' | 'ecrit' | 'cherche' | 'joie'
+export type Humeur = 'dort' | 'lit' | 'ecrit' | 'cherche' | 'joie' | 'ecoute'
 export type Action = { id: string; icone: string; texte: string; heure: string }
 
 declare module 'claude-code' {
@@ -6,6 +6,7 @@ declare module 'claude-code' {
     'robot-activite': {
       humeur: Shaped<Humeur>
       actions: Shaped<Action[]>
+      voixLue: Shaped<boolean>
     }
   }
 }
