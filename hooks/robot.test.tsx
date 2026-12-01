@@ -88,6 +88,10 @@ test('le bouton « Parler à Claude » écoute au micro puis envoie ce qui a ét
     await ui.key({ key: ' ', in: 'micro' })
     for (let i = 0; i < 50 && envoyes.length < 2; i++) await ui.find({ type: 'Client' })
     expect(envoyes.length).toBe(2)
+    // la barre espace lance aussi l'écoute quand c'est le haut-parleur qui a le clavier
+    await ui.key({ key: ' ', in: 'hp' })
+    for (let i = 0; i < 50 && envoyes.length < 3; i++) await ui.find({ type: 'Client' })
+    expect(envoyes.length).toBe(3)
     await ui.unmount()
   }
 })
@@ -149,7 +153,8 @@ test('un clic sur le haut-parleur active et coupe la voix, la légende le dit', 
     await ui.pointer({ type: 'down', x: 8, y: 4, button: 'left', in: 'hp' })
     for (let i = 0; i < 20 && !(await legende()).includes('ACTIVÉE'); i++);
     expect(await legende()).toContain('ACTIVÉE')
-    await ui.key({ key: ' ', in: 'hp' })
+    // Entrée (ou v) sur le haut-parleur le recoupe ; la barre espace, elle, ne touche pas à la voix
+    await ui.key({ key: 'return', in: 'hp' })
     for (let i = 0; i < 20 && !(await legende()).includes('COUPÉE'); i++);
     expect(await legende()).toContain('COUPÉE')
     await ui.unmount()

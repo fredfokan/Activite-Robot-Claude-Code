@@ -29,8 +29,9 @@ const Micro: ClientModule<MicroProps, Etat> = (props, surface) => {
     surface.onKey(e => {
       const p = dernieres.get(surface)
       const touche = p?.touche ?? 'p'
-      if (e.key === ' ' || e.key === 'space' || e.key === 'return' || e.key === touche)
-        surface.post({ action: p?.action ?? 'parler' })
+      // la barre espace parle toujours, même si c'est le haut-parleur qu'on a cliqué en dernier
+      if (e.key === ' ' || e.key === 'space') surface.post({ action: 'parler' })
+      else if (e.key === 'return' || e.key === touche) surface.post({ action: p?.action ?? 'parler' })
     })
   }
   const images = props.images

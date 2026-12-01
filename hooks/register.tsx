@@ -873,7 +873,7 @@ export const register: Register = on => {
   // Le micro (Client) a été cliqué, ou la barre espace pressée pendant qu'il a le clavier.
   on('ui.message', async ($, e, next) => {
     const d = e.data as { action?: string } | null
-    if (e.element === 'micro' && d && typeof d === 'object' && d.action === 'parler') void parler($)
+    if ((e.element === 'micro' || e.element === 'hp') && d && typeof d === 'object' && d.action === 'parler') void parler($)
     if (e.element === 'hp' && d && typeof d === 'object' && d.action === 'lire') await update($, voixLue, x => !x)
     return next(e)
   })
@@ -951,7 +951,7 @@ export const register: Register = on => {
           <Box flexDirection="row" gap={4} justifyContent="center">
             <Box flexDirection="column" alignItems="center" gap={1}>
               <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
-              <Button key="parler" hotkey="p" variant="primary" label={ecoute ? "● J'ÉCOUTE…" : '🎤 MICRO PRÊT'} onPress={appuiParler} />
+              <Button key="parler" hotkey="p" variant="primary" autoFocus label={ecoute ? "● J'ÉCOUTE…" : '🎤 MICRO PRÊT'} onPress={appuiParler} />
             </Box>
             <Box flexDirection="column" alignItems="center" gap={1}>
               <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
