@@ -4,7 +4,7 @@
 // Seuls les boutons voix agissent, et seulement quand on appuie dessus : écouter au
 // micro puis envoyer la phrase, ou lire les réponses à voix haute (MCP « voix »).
 import { atom, read, update } from 'claude-code'
-import type { ElementConstructor, EngineInterface, Register, TextProps } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import type { Action, Humeur } from '../types'
 
@@ -19,8 +19,6 @@ const actions = atom({ plugin: 'robot-activite', key: 'actions' } as const, [] a
 })
 // Lire les réponses de Claude à voix haute (MCP voix, outil speak).
 const voixLue = atom({ plugin: 'robot-activite', key: 'voixLue' } as const, false, { shape: 'voixLue-1' })
-// L'image du micro animé, avancée seulement pendant l'écoute.
-const microImage = atom({ plugin: 'robot-activite', key: 'microImage' } as const, 0, { shape: 'microImage-1' })
 
 // Le serveur MCP de voix locale (~/mcp/voix) : listen, speak.
 const SERVEUR_VOIX = 'voix'
@@ -75,8 +73,9 @@ const point = (angle: number, r: number, x = 32, y = 32): [number, number] => {
 }
 
 // Un arc lumineux : un halo large et pâle sous un trait net.
-function arcLumineux(r: number, l: number, a0: number, a1: number, c: string, force = 1): Forme[] {
-  return [arc(r, l + 2.4, a0, a1, al(c, 0.22 * force)), arc(r, l, a0, a1, al(c, 0.95 * force))]
+function arcLumineux(r: number, l: number, a0: number, a1: number, c: string, force = 1, halo = true): Forme[] {
+  const net = arc(r, l, a0, a1, al(c, 0.95 * force))
+  return halo ? [arc(r, l + 2.4, a0, a1, al(c, 0.22 * force)), net] : [net]
 }
 
 function lettreZ(x: number, y: number, s: number, c: string): Forme[] {
@@ -156,7 +155,7 @@ function egaliseurCirculaire(c: string, t: number): Forme[] {
   return f
 }
 
-function image(h: Humeur, t: number): Forme[] {
+function image(h: Humeur, t: number, halo = true): Forme[] {
   const dort = h === 'dort'
   const s = dort ? VEILLE : CYAN
   const accent = ACCENTS[h]
@@ -173,13 +172,13 @@ function image(h: Humeur, t: number): Forme[] {
   // graduations fixes, anneau extérieur qui tourne, anneau d'accent en sens inverse
   for (let i = 0; i < 24; i++) f.push(arc(25.5, 1.3, i * 15 - 1.5, i * 15 + 1.5, al(s, i % 6 === 0 ? 0.85 : 0.35)))
   const rot = dort ? 0 : t * 7.5
-  for (let k = 0; k < 4; k++) f.push(...arcLumineux(28.5, 1.1, k * 90 + rot, k * 90 + rot + 62, s, dort ? 0.5 : 1))
+  for (let k = 0; k < 4; k++) f.push(...arcLumineux(28.5, 1.1, k * 90 + rot, k * 90 + rot + 62, s, dort ? 0.5 : 1, halo))
   const voix = h === 'ecoute' || h === 'parle'
   if (voix) {
     f.push(...egaliseurCirculaire(h === 'parle' ? BLANC : CYAN, t))
   } else {
     const inv = dort ? 0 : -t * 10
-    for (let k = 0; k < 3; k++) f.push(...arcLumineux(22.5, 1.8, k * 120 + inv, k * 120 + inv + 75, accent, dort ? 0.45 : 1))
+    for (let k = 0; k < 3; k++) f.push(...arcLumineux(22.5, 1.8, k * 120 + inv, k * 120 + inv + 75, accent, dort ? 0.45 : 1, halo))
   }
   f.push(arc(19.5, 0.6, 0, 360, al(s, 0.35)))
 
@@ -205,7 +204,7 @@ function image(h: Humeur, t: number): Forme[] {
     }
   }
   if (h === 'ecrit') {
-    f.push(...arcLumineux(19.5, 1.4, 0, (t + 1) * 30, accent))
+    f.push(...arcLumineux(19.5, 1.4, 0, (t + 1) * 30, accent, 1, halo))
   }
 
   // le visage
@@ -240,6 +239,67 @@ function image(h: Humeur, t: number): Forme[] {
   return f
 }
 
+// ───────────── Le micro et le haut-parleur : même géométrie, en viewBox 40×40 ─────────────
+// Dessinés comme le robot (SVG animé ailleurs, pixels dans le terminal) : un bouton natif
+// du bureau n'affiche qu'une ligne de texte, un dessin ASCII y était écrasé.
+
+const ARGENT = '#C9D6E3'
+const ACIER = '#6F8296'
+const VB_BOUTON = 40
+
+// La teinte d'une onde qui part : vive, puis qui s'éteint en s'éloignant.
+function vague(k: number, t: number, vive: string, moyenne: string, eteinte: string): string {
+  const v = (((t - k) % 3) + 3) % 3
+  return v === 0 ? vive : v === 1 ? moyenne : eteinte
+}
+
+// Le micro de studio : capsule à grille, étrier, pied ; en écoute, grille rouge et ondes.
+function microFormes(actif: boolean, t: number): Forme[] {
+  const acc = actif ? ACCENTS.ecoute : CYAN
+  const f: Forme[] = [rect(0, 0, 40, 40, FOND, 7)]
+  f.push(cercle(20, 15, 15, al(acc, actif ? (t % 2 === 0 ? 0.16 : 0.1) : 0.07)))
+  for (let k = 0; k < 3; k++) {
+    const r = 12.5 + k * 3
+    const c = actif
+      ? vague(k, t, al(BLANC, 0.95), al(acc, 0.8), al(acc, 0.22))
+      : al(CYAN, 0.5 - k * 0.13)
+    f.push(arc(r, 1.3, 245, 295, c, 20, 14), arc(r, 1.3, 65, 115, c, 20, 14))
+  }
+  // la capsule : un cadre argent, la grille à l'intérieur
+  f.push(rect(13.5, 3, 13, 21, ARGENT, 6.5), rect(15, 4.5, 10, 18, '#16222F', 5))
+  for (let i = 0; i < 5; i++) {
+    const y = 7.5 + i * 3
+    const force = actif ? 0.55 + 0.45 * Math.abs(Math.sin(i * 1.3 + (t * Math.PI) / 3)) : 0.8
+    f.push(trait(16.5, y, 23.5, y, 1.1, al(acc, force)))
+  }
+  f.push(trait(13.6, 13.5, 26.4, 13.5, 1.2, ARGENT))
+  // l'étrier, le pied, le socle
+  f.push(arc(8.5, 1.5, 90, 270, ACIER, 20, 17), trait(11.5, 12.5, 11.5, 17, 1.5, ACIER), trait(28.5, 12.5, 28.5, 17, 1.5, ACIER))
+  f.push(trait(20, 25.5, 20, 32, 1.6, ACIER), rect(12, 32, 16, 2.6, ACIER, 1.3))
+  if (actif) f.push(cercle(34.5, 5.5, 2.2, t % 2 === 0 ? ROUGE : '#5A1422'))
+  return f
+}
+
+// Le haut-parleur : caisse, cône, membrane ; activé, des ondes ; coupé, une croix rouge.
+function hautParleurFormes(actif: boolean, parle: boolean, t: number): Forme[] {
+  const corps = actif ? ARGENT : ACIER
+  const f: Forme[] = [rect(0, 0, 40, 40, FOND, 7)]
+  f.push(cercle(17, 20, 15, al(actif ? CYAN : ACIER, actif ? 0.08 : 0.05)))
+  f.push(rect(4.5, 14.5, 7, 11, corps, 1.5))
+  f.push({ k: 'poly', p: [[11, 14.5], [20, 7], [20, 33], [11, 25.5]], c: corps })
+  f.push({ k: 'poly', p: [[12.6, 16.2], [18.4, 10.8], [18.4, 29.2], [12.6, 23.8]], c: actif ? al(CYAN, 0.6) : al(FOND, 0.6) })
+  f.push(rect(19.2, 6.5, 2, 27, actif ? CYAN : ACIER, 1))
+  if (actif) {
+    for (let k = 0; k < 3; k++) {
+      const c = parle ? vague(k, t, BLANC, CYAN, '#1D5D78') : al(CYAN, 0.95 - k * 0.22)
+      f.push(arc(6 + k * 4.5, 1.6, 50, 130, c, 22, 20))
+    }
+  } else {
+    f.push(trait(26, 14.5, 34, 25.5, 2, ROUGE), trait(34, 14.5, 26, 25.5, 2, ROUGE))
+  }
+  return f
+}
+
 // ─── En SVG : les images empilées, chacune visible à son tour (animation SMIL) ───
 
 function peinture(c: string, quoi: 'fill' | 'stroke'): string {
@@ -262,37 +322,48 @@ function formeSvg(f: Forme): string {
       if (etendue >= 360) return `<circle cx="${f.x}" cy="${f.y}" r="${f.r}" fill="none" ${peinture(f.c, 'stroke')} stroke-width="${f.l}"/>`
       const [x0, y0] = point(f.a0, f.r, f.x, f.y)
       const [x1, y1] = point(f.a0 + etendue, f.r, f.x, f.y)
-      return `<path d="M${n2(x0)} ${n2(y0)}A${f.r} ${f.r} 0 ${etendue > 180 ? 1 : 0} 1 ${n2(x1)} ${n2(y1)}" fill="none" ${peinture(f.c, 'stroke')} stroke-width="${f.l}"/>`
+      return `<path d="M${n2(x0)} ${n2(y0)}A${f.r} ${f.r} 0 ${etendue > 180 ? 1 : 0} 1 ${n2(x1)} ${n2(y1)}" fill="none" ${peinture(f.c, 'stroke')} stroke-width="${f.l}" stroke-linecap="round"/>`
     }
   }
 }
 
 // Ce qui ne bouge pas d'une image à l'autre n'est écrit qu'une fois, sous les images
 // animées : le SVG reste sous la limite de taille des surfaces (128 Kio).
-const cacheSvg = new Map<Humeur, string>()
-function robotSvg(h: Humeur): string {
-  const deja = cacheSvg.get(h)
+const cacheSvg = new Map<string, string>()
+function svgAnime(cle: string, faire: (t: number) => Forme[], vb: number, taille: number): string {
+  const deja = cacheSvg.get(cle)
   if (deja) return deja
-  const images = Array.from({ length: NB_IMAGES }, (_, i) => image(h, i).map(formeSvg))
+  const images = Array.from({ length: NB_IMAGES }, (_, i) => faire(i).map(formeSvg))
   const premiere = images[0] ?? []
   const partout = new Set(premiere.filter(x => images.every(im => im.includes(x))))
   const fixe = premiere.filter(x => partout.has(x))
   const [fond, ...dessus] = fixe
+  const bouge = images.some(im => im.some(x => !partout.has(x)))
   const temps = Array.from({ length: NB_IMAGES }, (_, i) => (i / NB_IMAGES).toFixed(3)).join(';')
-  const groupes = images.map((im, i) => {
+  const groupes = !bouge ? '' : images.map((im, i) => {
     const valeurs = Array.from({ length: NB_IMAGES }, (_, j) => (i === j ? 1 : 0)).join(';')
     return `<g opacity="${i === 0 ? 1 : 0}"><animate attributeName="opacity" values="${valeurs}" keyTimes="${temps}" calcMode="discrete" dur="${NB_IMAGES / 4}s" repeatCount="indefinite"/>${im.filter(x => !partout.has(x)).join('')}</g>`
   }).join('')
-  const filtre = `<defs><filter id="lueur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="0.7" result="flou"/><feMerge><feMergeNode in="flou"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="180" height="180">${filtre}${fond ?? ''}<g filter="url(#lueur)">${dessus.join('')}${groupes}</g></svg>`
-  cacheSvg.set(h, svg)
+  const flou = (vb / 90).toFixed(2)
+  const filtre = `<defs><filter id="lueur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${flou}" result="flou"/><feMerge><feMergeNode in="flou"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vb} ${vb}" width="${taille}" height="${taille}">${filtre}${fond ?? ''}<g filter="url(#lueur)">${dessus.join('')}${groupes}</g></svg>`
+  cacheSvg.set(cle, svg)
   return svg
 }
 
-// ─── Dans le terminal : la même géométrie, suréchantillonnée et fondue sur le fond ───
+const robotSvg = (h: Humeur): string => svgAnime(`robot:${h}`, t => image(h, t), 64, 180)
+const microSvg = (actif: boolean): string => svgAnime(`micro:${actif}`, t => microFormes(actif, t), VB_BOUTON, 112)
+const hautParleurSvg = (actif: boolean, parle: boolean): string =>
+  svgAnime(`hp:${actif}:${parle}`, t => hautParleurFormes(actif, parle, t), VB_BOUTON, 112)
+
+// ─── Dans le terminal : la même géométrie en quarts de bloc (2×2 pixels par case) ───
+// Chaque case prend ses deux couleurs dominantes : deux fois plus de détail en largeur
+// que les demi-blocs, et des bords nets au lieu d'un dégradé boueux.
 
 const COLS = 36
-const LIGNES = 18 // 36 pixels de haut, deux par case
+const LIGNES = 18
+const BOUTON_COLS = 18
+const BOUTON_LIGNES = 9
 const PAR_DEFAUT = 0x01000000
 const SUR = 3 // 3×3 échantillons par pixel : des bords lissés
 
@@ -380,155 +451,97 @@ function echantillon(formes: Peinte[], x: number, y: number): [number, number, n
   return c
 }
 
-function pixel(formes: Peinte[], px: number, py: number): number {
-  const echelle = 64 / COLS
+// Un pixel : la moyenne de ses échantillons, ou undefined s'il est surtout hors du dessin.
+function pixel(formes: Peinte[], x: number, y: number, w: number, h: number): [number, number, number] | undefined {
   let r = 0, g = 0, b = 0, n = 0
   for (let i = 0; i < SUR; i++) {
     for (let j = 0; j < SUR; j++) {
-      const c = echantillon(formes, (px + (i + 0.5) / SUR) * echelle, (py + (j + 0.5) / SUR) * echelle)
+      const c = echantillon(formes, x + ((i + 0.5) / SUR) * w, y + ((j + 0.5) / SUR) * h)
       if (!c) continue
       r += c[0]; g += c[1]; b += c[2]; n++
     }
   }
-  if (n * 2 < SUR * SUR) return PAR_DEFAUT
+  return n * 2 < SUR * SUR ? undefined : [r / n, g / n, b / n]
+}
+
+// masque des quarts allumés (haut-gauche 1, haut-droit 2, bas-gauche 4, bas-droit 8) → caractère
+const QUARTS = [
+  0x20, 0x2598, 0x259d, 0x2580, 0x2596, 0x258c, 0x259e, 0x259b,
+  0x2597, 0x259a, 0x2590, 0x259c, 0x2584, 0x2599, 0x259f, 0x2588,
+]
+
+function couleur(px: [number, number, number][]): number {
+  let r = 0, g = 0, b = 0
+  for (const c of px) { r += c[0]; g += c[1]; b += c[2] }
   // arrondi à 4 près : moins de teintes différentes pour la palette du terminal
-  const q = (v: number) => Math.min(255, Math.round(v / n / 4) * 4)
+  const q = (v: number) => Math.min(255, Math.round(v / px.length / 4) * 4)
   return (q(r) << 16) | (q(g) << 8) | q(b)
 }
 
-const cacheCases = new Map<string, string>()
-function robotCases(h: Humeur, t: number): string {
-  const cle = `${h}:${t}`
-  const deja = cacheCases.get(cle)
-  if (deja) return deja
-  const formes = image(h, t).map(preparer)
-  const mots = new Uint32Array(COLS * LIGNES * 3)
-  for (let row = 0; row < LIGNES; row++) {
-    for (let col = 0; col < COLS; col++) {
-      const haut = pixel(formes, col, row * 2)
-      const bas = pixel(formes, col, row * 2 + 1)
-      const i = (row * COLS + col) * 3
-      if (haut === PAR_DEFAUT && bas === PAR_DEFAUT) {
-        mots.set([0x20, PAR_DEFAUT, PAR_DEFAUT], i)
-      } else if (haut === PAR_DEFAUT) {
-        mots.set([0x2584, bas, PAR_DEFAUT], i) // ▄ : moitié basse colorée
-      } else {
-        mots.set([0x2580, haut, bas], i) // ▀ : moitié haute, fond = moitié basse
-      }
+const ecart = (a: [number, number, number], b: [number, number, number]) =>
+  (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+
+function caseQuarts(q: ([number, number, number] | undefined)[]): [number, number, number] {
+  const peints = q.flatMap(c => (c ? [c] : []))
+  if (peints.length === 0) return [0x20, PAR_DEFAUT, PAR_DEFAUT]
+  if (peints.length < 4) {
+    // un bord du dessin : les quarts peints sur le fond du terminal
+    const masque = q.reduce((m, c, i) => (c ? m | (1 << i) : m), 0)
+    return [QUARTS[masque]!, couleur(peints), PAR_DEFAUT]
+  }
+  // les deux couleurs les plus éloignées, puis chaque quart à la plus proche
+  let a = 0, b = 1, max = -1
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    const d = ecart(peints[i]!, peints[j]!)
+    if (d > max) { max = d; a = i; b = j }
+  }
+  if (max < 18 * 18) return [0x2588, couleur(peints), couleur(peints)]
+  const ca = peints[a]!, cb = peints[b]!
+  let masque = 0
+  const avant: [number, number, number][] = []
+  const arriere: [number, number, number][] = []
+  peints.forEach((c, i) => {
+    if (ecart(c, ca) <= ecart(c, cb)) { masque |= 1 << i; avant.push(c) } else arriere.push(c)
+  })
+  return [QUARTS[masque]!, couleur(avant), couleur(arriere)]
+}
+
+function casesQuarts(formes: Forme[], vb: number, cols: number, lignes: number): string {
+  const peintes = formes.map(preparer)
+  const w = vb / (cols * 2)
+  const h = vb / (lignes * 2)
+  const mots = new Uint32Array(cols * lignes * 3)
+  for (let row = 0; row < lignes; row++) {
+    for (let col = 0; col < cols; col++) {
+      const q = [
+        pixel(peintes, col * 2 * w, row * 2 * h, w, h),
+        pixel(peintes, (col * 2 + 1) * w, row * 2 * h, w, h),
+        pixel(peintes, col * 2 * w, (row * 2 + 1) * h, w, h),
+        pixel(peintes, (col * 2 + 1) * w, (row * 2 + 1) * h, w, h),
+      ]
+      mots.set(caseQuarts(q), (row * cols + col) * 3)
     }
   }
-  const cases = (new Uint8Array(mots.buffer) as Uint8Array & { toBase64: () => string }).toBase64()
+  return (new Uint8Array(mots.buffer) as Uint8Array & { toBase64: () => string }).toBase64()
+}
+
+const cacheCases = new Map<string, string>()
+function enCache(cle: string, faire: () => string): string {
+  const deja = cacheCases.get(cle)
+  if (deja) return deja
+  const cases = faire()
   cacheCases.set(cle, cases)
   return cases
 }
 
-// ───────────────────── Le micro en ASCII : le bouton « Parler à Claude » ─────────────────────
-// 23 colonnes. Au repos : micro argenté, grille cyan, ondes pâles. En écoute : grille rouge
-// qui ondule et trois ondes qui partent du micro, l'une après l'autre.
-
-type Morceau = { t: string; c?: string; gras?: boolean; pale?: boolean }
-
-const ARGENT = '#C9D6E3'
-const ACIER = '#6F8296'
-const GRILLE = ['░', '▒', '▓', '▒']
-
-function micro(actif: boolean, p: number): Morceau[][] {
-  const grille = (ligne: number): Morceau => {
-    let t = ''
-    for (let col = 0; col < 5; col++) t += GRILLE[(col + ligne + (actif ? p : 0)) % GRILLE.length]
-    return { t, c: actif ? '#FF4D6D' : CYAN, gras: actif }
-  }
-  // les ondes : colonnes 2, 4, 6 à gauche et 16, 18, 20 à droite, sur les lignes 1 à 3
-  const onde = (k: number, ligne: number, gauche: boolean): Morceau => {
-    const t = gauche ? ['╭', '│', '╰'][ligne - 1]! : ['╮', '│', '╯'][ligne - 1]!
-    if (!actif) return { t, c: CYAN, pale: true }
-    const vague = (((p - k) % 3) + 3) % 3
-    return vague === 0 ? { t, c: '#FF4D6D', gras: true } : vague === 1 ? { t, c: '#B83A55' } : { t, c: '#4A1A26' }
-  }
-  const corps = (t: string): Morceau => ({ t, c: ARGENT })
-  const pied = (t: string): Morceau => ({ t, c: ACIER })
-  const ligneOndes = (l: number): Morceau[] => [
-    { t: '  ' }, onde(2, l, true), { t: ' ' }, onde(1, l, true), { t: ' ' }, onde(0, l, true), { t: ' ' },
-    corps('▐'), grille(l), corps('▌'),
-    { t: ' ' }, onde(0, l, false), { t: ' ' }, onde(1, l, false), { t: ' ' }, onde(2, l, false), { t: '  ' },
-  ]
-  return [
-    [{ t: '        ' }, corps('▗▄▄▄▄▄▖'), { t: '        ' }],
-    ligneOndes(1),
-    ligneOndes(2),
-    ligneOndes(3),
-    [{ t: '     ' }, pied('│'), { t: '  ' }, corps('▐'), grille(4), corps('▌'), { t: '  ' }, pied('│'), { t: '     ' }],
-    [{ t: '     ' }, pied('╰╮'), { t: ' ' }, corps('▝▀▀▀▀▀▘'), { t: ' ' }, pied('╭╯'), { t: '     ' }],
-    [{ t: '      ' }, pied('╰────┬────╯'), { t: '      ' }],
-    [{ t: '           ' }, pied('│'), { t: '           ' }],
-    [{ t: '      ' }, pied('╺━━━━┻━━━━╸'), { t: '      ' }],
-  ].map(l => rogner(l, 2))
-}
-
-// Retire n colonnes de chaque côté d'une ligne (les deux dessins tiennent côte à côte).
-function rogner(ligne: Morceau[], n: number): Morceau[] {
-  const sortie = ligne.map(m => ({ ...m }))
-  let reste = n
-  while (reste > 0 && sortie.length > 0) {
-    const m = sortie[0]!
-    const k = Math.min(reste, m.t.length)
-    m.t = m.t.slice(k)
-    reste -= k
-    if (m.t === '') sortie.shift()
-  }
-  reste = n
-  while (reste > 0 && sortie.length > 0) {
-    const m = sortie[sortie.length - 1]!
-    const k = Math.min(reste, m.t.length)
-    m.t = m.t.slice(0, m.t.length - k)
-    reste -= k
-    if (m.t === '') sortie.pop()
-  }
-  return sortie
-}
-
-// Le haut-parleur en ASCII, même taille que le micro : « Réponses lues ».
-// Activé : ondes cyan (qui partent l'une après l'autre quand Claude parle) ; coupé : croix rouge.
-function hautParleur(actif: boolean, parle: boolean, p: number): Morceau[][] {
-  const caisse = (t: string): Morceau => ({ t, c: actif ? ARGENT : ACIER })
-  const cone = (t: string): Morceau => ({ t, c: actif ? CYAN : ACIER, pale: !actif })
-  const vide = (n: number): Morceau => ({ t: ' '.repeat(n) })
-  // ondes : k = 0 (proche, lignes 3–5), 1 (lignes 2–6), 2 (lignes 1–7)
-  const onde = (k: number, ligne: number): Morceau => {
-    const haut = 3 - k
-    const bas = 5 + k
-    if (ligne < haut || ligne > bas) return vide(1)
-    const t = ligne === haut ? '╮' : ligne === bas ? '╯' : '│'
-    if (!parle) return { t, c: CYAN, gras: k === 0 }
-    const vague = (((p - k) % 3) + 3) % 3
-    return vague === 0 ? { t, c: BLANC, gras: true } : vague === 1 ? { t, c: CYAN } : { t, c: '#1D5D78' }
-  }
-  const croix = (ligne: number): Morceau[] => {
-    const t = ligne === 3 ? '╲ ╱' : ligne === 4 ? ' ╳ ' : ligne === 5 ? '╱ ╲' : '   '
-    return [vide(1), { t, c: '#FF4D6D' }, vide(2)]
-  }
-  const droite = (ligne: number): Morceau[] =>
-    actif ? [vide(1), onde(0, ligne), vide(1), onde(1, ligne), vide(1), onde(2, ligne)] : croix(ligne)
-  // le cône : colonnes 7 à 10 (la caisse, colonnes 2 à 5, sur les lignes 3 à 5)
-  const formes: [string, string, string][] = [
-    ['      ', '', '   ▗█'],
-    ['      ', '', '  ▗██'],
-    ['      ', '', ' ▗▟██'],
-    ['  ', '▐███', '▟▓▓██'],
-    ['  ', '▐███', '▓▓▓██'],
-    ['  ', '▐███', '▜▓▓██'],
-    ['      ', '', ' ▝▜██'],
-    ['      ', '', '  ▝██'],
-    ['      ', '', '   ▝█'],
-  ]
-  return formes.map(([marge, c1, c2], ligne) => {
-    const m: Morceau[] = [vide(marge.length)]
-    if (c1) m.push(caisse(c1))
-    m.push(...[...c2].map((ch, i): Morceau => (ch === ' ' ? vide(1) : i === 4 || ch === '▓' ? cone(ch) : caisse(ch))))
-    m.push(...droite(ligne), vide(2))
-    return m
-  })
-}
+// Le terminal reçoit le robot sans halos : ils y brouillent les traits au lieu de les faire briller.
+const robotCases = (h: Humeur, t: number): string =>
+  enCache(`robot:${h}:${t}`, () => casesQuarts(image(h, t, false), 64, COLS, LIGNES))
+const microCases = (actif: boolean, t: number): string =>
+  enCache(`micro:${actif}:${actif ? t : 0}`, () => casesQuarts(microFormes(actif, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES))
+const hautParleurCases = (actif: boolean, parle: boolean, t: number): string =>
+  enCache(`hp:${actif}:${parle}:${parle ? t : 0}`, () =>
+    casesQuarts(hautParleurFormes(actif, parle, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES))
 
 // ───────────────────────── Les actions, en français simple ─────────────────────────
 
@@ -722,21 +735,9 @@ async function lireAVoixHaute($: EngineInterface): Promise<void> {
 }
 
 
-// Un dessin ASCII en Text colorés, une ligne par Text, séparées par des retours à la ligne.
-function dessinTexte(T: ElementConstructor<TextProps>, dessin: Morceau[][], mono: boolean) {
-  return dessin.map((ligne, i) => (
-    <T mono={mono || undefined}>
-      {ligne.map(m => (
-        <T mono={mono || undefined} color={m.c} bold={m.gras} dimColor={m.pale}>{m.t}</T>
-      ))}
-      {i < dessin.length - 1 ? '\n' : ''}
-    </T>
-  ))
-}
-
 // exposé pour les tests : la taille du SVG de chaque humeur
 export const tailleSvg = (h: Humeur): number => robotSvg(h).length
-export const pourApercu = { robotSvg, robotCases, image, micro, hautParleur, COLS, LIGNES }
+export const pourApercu = { robotSvg, robotCases, microSvg, microCases, hautParleurSvg, hautParleurCases, image }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -752,7 +753,10 @@ export const register: Register = on => {
       const etat = await read($, humeur)
       await $.ui.blit({ requestId: PANE, key: 'robot', cells: robotCases(etat, image0) })
       // le micro ondule pendant l'écoute (un rendu du panneau toutes les 250 ms, seulement là)
-      if (etat === 'ecoute' || etat === 'parle') await update($, microImage, n => (n + 1) % 12)
+      // le micro et le haut-parleur ne bougent que pendant l'écoute ou la voix
+      if (etat === 'ecoute') await $.ui.blit({ requestId: PANE, key: 'dessin-micro', cells: microCases(true, image0) })
+      if (etat === 'parle' && (await read($, voixLue)))
+        await $.ui.blit({ requestId: PANE, key: 'dessin-hp', cells: hautParleurCases(true, true, image0) })
     })
 
     return next(e)
@@ -812,17 +816,16 @@ export const register: Register = on => {
     const etat = await read($, humeur)
     const liste = await read($, actions)
     const lue = await read($, voixLue)
-    const p = await read($, microImage)
     const ecoute = etat === 'ecoute'
-    const place = Math.max(3, (e.viewport?.rows ?? 30) - 40)
+    const parle = etat === 'parle' && lue
+    const place = Math.max(3, (e.viewport?.rows ?? 30) - 38)
     const appuiParler = () => void parler($)
     const appuiLire = () => void update($, voixLue, x => !x)
     const recentes = liste.slice(-place).reverse()
-    const dessin = micro(ecoute, p)
-    const dessinHp = hautParleur(lue, etat === 'parle', p)
     const legendeMicro = ecoute ? "● J'ÉCOUTE…" : '◉ PARLER À CLAUDE'
     const legendeHp = lue ? '🔊 VOIX : OUI' : '🔇 VOIX : NON'
     const altRobot = `Le robot : ${LEGENDES[etat]}`
+    const accent = ACCENTS[etat] === VEILLE ? CYAN : ACCENTS[etat]
 
     if (e.surface === 'terminal') {
       const { Box, Text: T, Raster, Button: B } = $.ui.resolve(e)
@@ -830,7 +833,7 @@ export const register: Register = on => {
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="column" alignItems="center">
             <Raster key="robot" columns={COLS} rows={LIGNES} cells={robotCases(etat, image0)} />
-            <T color={ACCENTS[etat] === VEILLE ? CYAN : ACCENTS[etat]} bold>{LEGENDES[etat]}</T>
+            <T color={accent} bold>{LEGENDES[etat]}</T>
           </Box>
           <Box flexDirection="column" flexGrow={1}>
             {recentes.length === 0 && <T dimColor>Rien pour l'instant.</T>}
@@ -842,17 +845,13 @@ export const register: Register = on => {
           </Box>
           <Box flexDirection="column" alignItems="center">
             <T color={CYAN} dimColor>{'─'.repeat(40)}</T>
-            <Box flexDirection="row" gap={2}>
+            <Box flexDirection="row" gap={3}>
               <Box flexDirection="column" alignItems="center">
-                <B key="micro" plain label="Parler à Claude (micro)" onPress={appuiParler}>
-                  <T>{dessinTexte(T, dessin, false)}</T>
-                </B>
+                <Raster key="dessin-micro" columns={BOUTON_COLS} rows={BOUTON_LIGNES} cells={microCases(ecoute, image0)} />
                 <B key="parler" hotkey="p" plain label={legendeMicro} onPress={appuiParler} />
               </Box>
               <Box flexDirection="column" alignItems="center">
-                <B key="haut-parleur" plain label="Réponses lues (haut-parleur)" onPress={appuiLire}>
-                  <T>{dessinTexte(T, dessinHp, false)}</T>
-                </B>
+                <Raster key="dessin-hp" columns={BOUTON_COLS} rows={BOUTON_LIGNES} cells={hautParleurCases(lue, parle, image0)} />
                 <B key="lire" hotkey="v" plain dimColor={!lue} label={legendeHp} onPress={appuiLire} />
               </Box>
             </Box>
@@ -866,7 +865,7 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column" alignItems="center">
           <Svg source={robotSvg(etat)} alt={altRobot} width={180} height={180} isInteractive />
-          <Text color={ACCENTS[etat] === VEILLE ? CYAN : ACCENTS[etat]} bold>{LEGENDES[etat]}</Text>
+          <Text color={accent} bold>{LEGENDES[etat]}</Text>
         </Box>
         <Box flexDirection="column" flexGrow={1}>
           {recentes.length === 0 && <Text dimColor>Rien pour l'instant.</Text>}
@@ -877,17 +876,13 @@ export const register: Register = on => {
           ))}
         </Box>
         <Box flexDirection="column" alignItems="center" gap={1}>
-          <Box flexDirection="row" gap={2}>
+          <Box flexDirection="row" gap={4} justifyContent="center">
             <Box flexDirection="column" alignItems="center" gap={1}>
-              <Button key="micro" label="Parler à Claude (micro)" onPress={appuiParler}>
-                <Text mono>{dessinTexte(Text, dessin, true)}</Text>
-              </Button>
+              <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
               <Button key="parler" hotkey="p" variant="primary" label={legendeMicro} onPress={appuiParler} />
             </Box>
             <Box flexDirection="column" alignItems="center" gap={1}>
-              <Button key="haut-parleur" label="Réponses lues (haut-parleur)" onPress={appuiLire}>
-                <Text mono>{dessinTexte(Text, dessinHp, true)}</Text>
-              </Button>
+              <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
               <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
             </Box>
           </Box>

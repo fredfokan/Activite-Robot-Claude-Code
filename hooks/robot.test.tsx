@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { tailleSvg } from './register'
+import { pourApercu, tailleSvg } from './register'
 
 const PANE = {
   plugin: 'robot-activite',
@@ -58,15 +58,18 @@ test('le bouton « Parler à Claude » écoute au micro puis envoie ce qui a ét
     await ui.unmount()
   }
 
-  for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ key: 'micro' }))?.text).toContain('▗▄▄▄▄▄▖')
-    expect((await ui.find({ key: 'haut-parleur' }))?.text).toContain('▐███')
-    await ui.unmount()
-  }
+  // le micro et le haut-parleur sont dessinés : Raster dans le terminal, Svg ailleurs
+  const t = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await t.find({ type: 'Raster', key: 'dessin-micro' })).toBeTruthy()
+  expect(await t.find({ type: 'Raster', key: 'dessin-hp' })).toBeTruthy()
+  await t.unmount()
+  const d = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const svgs = await d.findAll({ type: 'Svg' })
+  expect(svgs.length).toBe(3) // le robot, le micro, le haut-parleur
+  await d.unmount()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'micro' })
+  await ui.press({ key: 'parler' })
   for (let i = 0; i < 50 && envoyes.length === 0; i++) await ui.find({ key: 'parler' })
   expect(appels).toContain('listen')
   expect(envoyes).toEqual(['Quelle heure est-il ?'])
@@ -108,21 +111,19 @@ test('quand Claude parle (speak), le robot montre sa voix puis se rendort', asyn
   await ui.unmount()
 })
 
-test('chaque SVG du robot tient dans la limite des surfaces', async () => {
+test('chaque SVG tient dans la limite des surfaces', async () => {
   for (const h of ['dort', 'lit', 'ecrit', 'cherche', 'joie', 'ecoute', 'parle'] as const) {
-    const n = tailleSvg(h)
-    expect(n < 120000).toBe(true)
+    expect(tailleSvg(h) < 120000).toBe(true)
   }
+  for (const s of [pourApercu.microSvg(true), pourApercu.hautParleurSvg(true, true)]) expect(s.length < 120000).toBe(true)
 })
 
 test('le haut-parleur active et coupe la lecture des réponses', async ($, on) => {
   on('clock.now', () => ({ value: 1763380800000 }))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ key: 'lire' }))?.text).toContain('NON')
-  expect((await ui.find({ key: 'haut-parleur' }))?.text).toContain('╳')
-  await ui.press({ key: 'haut-parleur' })
+  await ui.press({ key: 'lire' })
   for (let i = 0; i < 20; i++) if ((await ui.find({ key: 'lire' }))?.text?.includes('OUI')) break
   expect((await ui.find({ key: 'lire' }))?.text).toContain('OUI')
-  expect((await ui.find({ key: 'haut-parleur' }))?.text).toContain('╮')
   await ui.unmount()
 })

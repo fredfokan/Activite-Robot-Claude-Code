@@ -7,7 +7,6 @@ declare module 'claude-code' {
       humeur: Shaped<Humeur>
       actions: Shaped<Action[]>
       voixLue: Shaped<boolean>
-      microImage: Shaped<number>
     }
   }
 }
