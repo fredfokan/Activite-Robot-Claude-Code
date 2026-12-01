@@ -52,19 +52,19 @@ test('le bouton « Parler à Claude » écoute au micro puis envoie ce qui a ét
     return { text: e.text }
   })
 
-  // le micro est un Client (terminal et bureau) ; le haut-parleur reste dessiné à part
+  // le micro et le haut-parleur sont des Client (terminal et bureau)
   const t = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await t.find({ type: 'Client' }))?.props.key).toBe('micro')
-  expect(await t.find({ type: 'Raster', key: 'dessin-hp' })).toBeTruthy()
+  expect((await t.findAll({ type: 'Client' })).map(c => c.props.key)).toEqual(['micro', 'hp'])
   expect((await t.find({ type: 'Text', text: /espace : parler/ }))?.text).toContain('clic ou espace')
   await t.unmount()
   const d = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await d.find({ type: 'Client' }))?.props.key).toBe('micro')
-  expect((await d.findAll({ type: 'Svg' })).length).toBe(2) // le robot, le haut-parleur
+  expect((await d.findAll({ type: 'Client' })).map(c => c.props.key)).toEqual(['micro', 'hp'])
+  expect((await d.findAll({ type: 'Svg' })).length).toBe(1) // le robot
   await d.unmount()
   // pas de Client sur mobile : le micro y reste un dessin et un bouton
   const m = await $.ui.mount({ ...PANE, surface: 'mobile' })
   expect(await m.find({ key: 'parler' })).toBeTruthy()
+  expect(await m.find({ key: 'lire' })).toBeTruthy()
   await m.unmount()
 
   for (const surface of ['terminal', 'desktop'] as const) {
@@ -126,18 +126,47 @@ test('chaque SVG tient dans la limite des surfaces', async () => {
   for (const s of [pourApercu.microSvg(true), pourApercu.hautParleurSvg(true, true)]) expect(s.length < 120000).toBe(true)
 })
 
-test('le haut-parleur active et coupe la lecture des réponses', async ($, on) => {
+test('un clic sur le haut-parleur active et coupe la voix, la légende le dit', async ($, on) => {
   on('clock.now', () => ({ value: 1763380800000 }))
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const legende = async () => (await ui.find({ type: 'Text', text: /VOIX/ }))?.text ?? ''
+    expect(await legende()).toContain('COUPÉE')
+    await ui.pointer({ type: 'down', x: 8, y: 4, button: 'left', in: 'hp' })
+    for (let i = 0; i < 20 && !(await legende()).includes('ACTIVÉE'); i++);
+    expect(await legende()).toContain('ACTIVÉE')
+    await ui.key({ key: ' ', in: 'hp' })
+    for (let i = 0; i < 20 && !(await legende()).includes('COUPÉE'); i++);
+    expect(await legende()).toContain('COUPÉE')
+    await ui.unmount()
+  }
+})
+
+test('après une phrase dictée au micro, la réponse est lue même voix coupée', async ($, on) => {
+  const dits: string[] = []
+  on('clock.now', () => ({ value: 1763380800000 }))
+  on('mcp.connect', () => ({ value: { isConnected: true, server: 'voix' } }))
+  on('mcp.call', (_, e) => {
+    if (e.tool === 'speak') dits.push(String((e.args as { text?: string } | undefined)?.text ?? ''))
+    return { value: { content: [{ type: 'text', text: 'Salut' }], isError: false } }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('turn.complete', () => ({ text: 'Bonjour Fred !' }))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Bonjour Fred !', toolUses: [] }] }) as never)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ key: 'lire' }))?.text).toContain('NON')
-  await ui.press({ key: 'lire' })
-  for (let i = 0; i < 20; i++) if ((await ui.find({ key: 'lire' }))?.text?.includes('OUI')) break
-  expect((await ui.find({ key: 'lire' }))?.text).toContain('OUI')
+  await ui.pointer({ type: 'down', x: 8, y: 4, button: 'left', in: 'micro' })
+  for (let i = 0; i < 50 && !(await ui.find({ type: 'Text', text: /Tu as dit/ })); i++);
+  await $.turn.complete({ reason: 'answer', turnId: 't1', answer: 'Bonjour Fred !', durationMs: 1000, isAborted: false } as never)
+  for (let i = 0; i < 50 && dits.length === 0; i++) await ui.find({ type: 'Client' })
+  expect(dits).toEqual(['Bonjour Fred !'])
   await ui.unmount()
+})
+
+test('les images du haut-parleur tiennent dans les props d’un Client', async () => {
+  expect(JSON.stringify(pourApercu.hautParleurImages(true, true)).length < 90000).toBe(true)
 })
 
 test('les images du micro tiennent dans les props d’un Client', async () => {
   const n = JSON.stringify(pourApercu.microImages(true)).length
-  console.log('TAILLE micro', n)
   expect(n < 90000).toBe(true)
 })

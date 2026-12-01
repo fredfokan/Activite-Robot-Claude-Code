@@ -59,9 +59,12 @@ En bas du panneau, deux boutons utilisent un serveur MCP local nommé `voix`
   Au repos il est argenté à grille cyan ; pendant l'écoute il passe au violet et ondule. Un bip, tu parles, 1,5 s de silence
   et ta phrase transcrite est envoyée à Claude comme si tu l'avais tapée ; le micro se coupe tout seul.
   (Sur mobile et dans VS Code, qui n'ont pas ce composant, le micro reste un dessin avec un bouton « Parler » dessous.)
-- **Le haut-parleur**, dessiné de même à côté du micro, avec son bouton « VOIX » (clic, ou touche `v`) : ondes cyan quand la lecture
-  est active (elles partent du haut-parleur quand Claude parle), croix rouge quand elle est coupée. Activée, chaque réponse de Claude
+- **Le haut-parleur**, dessiné de même à côté du micro : on clique dessus pour activer ou couper la voix (puis espace, Entrée
+  ou `v`), et la légende dessous dit l'état (« 🔊 VOIX ACTIVÉE » / « 🔇 VOIX COUPÉE »). Ondes cyan quand la lecture est active
+  (elles partent du haut-parleur quand Claude parle), croix rouge quand elle est coupée. Activée, chaque réponse de Claude
   est lue à voix haute, sans le code ni la mise en forme.
+- Quand tu as **dicté ta demande au micro**, la réponse est toujours lue à voix haute, même voix coupée
+  (une seule fois : pas de relecture si Claude a déjà parlé lui-même).
 
 Le robot montre aussi qu'il écoute quand c'est Claude lui-même qui appelle l'outil `listen`.
 Sans serveur `voix` connecté, le bouton l'indique simplement dans la liste des actions.

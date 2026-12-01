@@ -1,12 +1,13 @@
-// Le micro dessiné, et c'est lui qu'on presse : un clic dessus lance l'écoute,
-// puis la barre espace la relance (le micro garde le clavier jusqu'à Échap ou
-// un clic ailleurs). Le dessin arrive tout fait du module des hooks : des lignes
+// Un dessin qu'on presse (le micro, le haut-parleur) : un clic dessus envoie son
+// action au module des hooks, puis la barre espace ou Entrée la renvoie (le dessin
+// garde le clavier jusqu'à Échap ou un clic ailleurs). Le dessin arrive tout fait du module des hooks : des lignes
 // de morceaux [texte, couleur, fond] en quarts de bloc, une image par instant.
 import type { ClientModule } from 'claude-code'
 
 // [texte, couleur du trait, couleur du fond] ; null = couleur par défaut de la surface
 export type Morceau = [string, string | null, string | null]
-export type MicroProps = { images: Morceau[][][]; actif: boolean }
+// action : 'parler' (micro) ou 'lire' (haut-parleur) ; touche : raccourci en plus d'espace/Entrée
+export type MicroProps = { images: Morceau[][][]; actif: boolean; action?: string; touche?: string }
 type Etat = { i: number }
 
 // les dernières props de chaque instance, pour la minuterie (qui survit aux redessins)
@@ -23,10 +24,13 @@ const Micro: ClientModule<MicroProps, Etat> = (props, surface) => {
       if (p?.actif && p.images.length > 1) surface.setState({ i: ((surface.state?.i ?? 0) + 1) % p.images.length })
     })
     surface.onPointer(e => {
-      if (e.type === 'down' && e.button !== 'right') surface.post({ action: 'parler' })
+      if (e.type === 'down' && e.button !== 'right') surface.post({ action: dernieres.get(surface)?.action ?? 'parler' })
     })
     surface.onKey(e => {
-      if (e.key === ' ' || e.key === 'space' || e.key === 'return' || e.key === 'p') surface.post({ action: 'parler' })
+      const p = dernieres.get(surface)
+      const touche = p?.touche ?? 'p'
+      if (e.key === ' ' || e.key === 'space' || e.key === 'return' || e.key === touche)
+        surface.post({ action: p?.action ?? 'parler' })
     })
   }
   const images = props.images

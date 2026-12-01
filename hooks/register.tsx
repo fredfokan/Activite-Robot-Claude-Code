@@ -581,6 +581,17 @@ function microImages(actif: boolean): Morceau[][][] {
   cacheMicro.set(actif, images)
   return images
 }
+// Les images du haut-parleur pour le Client : fixe, ou toute l'animation pendant qu'il parle.
+const cacheHp = new Map<string, Morceau[][][]>()
+function hautParleurImages(actif: boolean, parle: boolean): Morceau[][][] {
+  const cle = `${actif}:${parle}`
+  const deja = cacheHp.get(cle)
+  if (deja) return deja
+  const images = Array.from({ length: parle ? NB_IMAGES : 1 }, (_, t) =>
+    morceaux(motsQuarts(hautParleurFormes(actif, parle, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES), BOUTON_COLS, BOUTON_LIGNES))
+  cacheHp.set(cle, images)
+  return images
+}
 const hautParleurCases = (actif: boolean, parle: boolean, t: number): string =>
   enCache(`hp:${actif}:${parle}:${parle ? t : 0}`, () =>
     casesQuarts(hautParleurFormes(actif, parle, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES))
@@ -725,6 +736,8 @@ let finJoie: { cancel: () => void } | undefined
 let enEcoute = false
 // Claude a déjà parlé lui-même (outil speak) pendant ce tour : ne pas relire sa réponse.
 let aParleCeTour = false
+// Fred vient de dicter sa demande au micro : on lui répondra à voix haute, haut-parleur activé ou non.
+let dicteeEnAttente = false
 
 let compteur = 0
 async function noter($: EngineInterface, icone: string, texte: string): Promise<void> {
@@ -755,6 +768,7 @@ async function parler($: EngineInterface): Promise<void> {
       await noter($, '🙉', "Je n'ai rien entendu")
     } else {
       await noter($, '🗣️', `Tu as dit : « ${court(dit, 50)} »`)
+      dicteeEnAttente = true
       void $.prompt.submit({ text: dit, asUser: true })
     }
   } catch {
@@ -783,7 +797,7 @@ async function lireAVoixHaute($: EngineInterface): Promise<void> {
 
 // exposé pour les tests : la taille du SVG de chaque humeur
 export const tailleSvg = (h: Humeur): number => robotSvg(h).length
-export const pourApercu = { robotSvg, robotCases, microSvg, microImages, hautParleurSvg, hautParleurCases, image }
+export const pourApercu = { robotSvg, robotCases, microSvg, microImages, hautParleurSvg, hautParleurCases, hautParleurImages, image }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -798,9 +812,6 @@ export const register: Register = on => {
       image0 = (image0 + 1) % NB_IMAGES
       const etat = await read($, humeur)
       await $.ui.blit({ requestId: PANE, key: 'robot', cells: robotCases(etat, image0) })
-      // le haut-parleur ne bouge que pendant la voix (le micro s'anime lui-même)
-      if (etat === 'parle' && (await read($, voixLue)))
-        await $.ui.blit({ requestId: PANE, key: 'dessin-hp', cells: hautParleurCases(true, true, image0) })
     })
 
     return next(e)
@@ -848,7 +859,8 @@ export const register: Register = on => {
           )
           finJoie?.cancel()
           finJoie = $.clock.after(6000, () => void update($, humeur, x => (x === 'joie' ? 'dort' : x)))
-          if (!aParleCeTour && (await read($, voixLue))) void lireAVoixHaute($).catch(() => undefined)
+          if (!aParleCeTour && (dicteeEnAttente || (await read($, voixLue)))) void lireAVoixHaute($).catch(() => undefined)
+          dicteeEnAttente = false
         } else {
           await update($, humeur, () => 'dort' as Humeur)
         }
@@ -864,12 +876,13 @@ export const register: Register = on => {
   on('ui.message', async ($, e, next) => {
     const d = e.data as { action?: string } | null
     if (e.element === 'micro' && d && typeof d === 'object' && d.action === 'parler') void parler($)
+    if (e.element === 'hp' && d && typeof d === 'object' && d.action === 'lire') await update($, voixLue, x => !x)
     return next(e)
   })
 
   // Si une surface ne sait pas dessiner le micro en Client, on revient au dessin + bouton.
   on('ui.fault', async ($, e, next) => {
-    if (e.element === 'micro') clientEnPanne.add(e.surface)
+    if (e.element === 'micro' || e.element === 'hp') clientEnPanne.add(e.surface)
     return next(e)
   })
 
@@ -878,19 +891,21 @@ export const register: Register = on => {
     const liste = await read($, actions)
     const lue = await read($, voixLue)
     const ecoute = etat === 'ecoute'
-    const parle = etat === 'parle' && lue
+    const parle = etat === 'parle'
     const place = Math.max(3, (e.viewport?.rows ?? 30) - 38)
     const appuiParler = () => void parler($)
     const appuiLire = () => void update($, voixLue, x => !x)
     const recentes = liste.slice(-place).reverse()
     const legendeMicro = ecoute ? "● J'ÉCOUTE…" : 'clic ou espace : parler'
     const microProps: MicroProps = { images: microImages(ecoute), actif: ecoute }
-    const legendeHp = lue ? '🔊 VOIX : OUI' : '🔇 VOIX : NON'
+    const hpProps: MicroProps = { images: hautParleurImages(lue, parle), actif: parle, action: 'lire', touche: 'v' }
+    const legendeHp = lue ? '🔊 VOIX ACTIVÉE' : '🔇 VOIX COUPÉE'
+    const couleurHp = lue ? CYAN : undefined
     const altRobot = `Le robot : ${LEGENDES[etat]}`
     const accent = ACCENTS[etat] === VEILLE ? CYAN : ACCENTS[etat]
 
     if (e.surface === 'terminal') {
-      const { Box, Text: T, Raster, Button: B, Client } = $.ui.resolve(e)
+      const { Box, Text: T, Raster, Client } = $.ui.resolve(e)
       return (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="column" alignItems="center">
@@ -913,8 +928,8 @@ export const register: Register = on => {
                 <T color={ecoute ? ACCENTS.ecoute : CYAN} bold={ecoute}>{legendeMicro}</T>
               </Box>
               <Box flexDirection="column" alignItems="center">
-                <Raster key="dessin-hp" columns={BOUTON_COLS} rows={BOUTON_LIGNES} cells={hautParleurCases(lue, parle, image0)} />
-                <B key="lire" hotkey="v" plain dimColor={!lue} label={legendeHp} onPress={appuiLire} />
+                <Client key="hp" module="./micro.tsx" props={hpProps} width={BOUTON_COLS} height={BOUTON_LIGNES} />
+                <T color={couleurHp} dimColor={!lue} bold={lue}>{legendeHp}</T>
               </Box>
             </Box>
           </Box>
@@ -955,11 +970,20 @@ export const register: Register = on => {
               )}
             </Box>
             <Box flexDirection="column" alignItems="center" gap={1}>
-              <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
-              <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
+              {!Client ? (
+                <Box flexDirection="column" alignItems="center" gap={1}>
+                  <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
+                  <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
+                </Box>
+              ) : (
+                <Box flexDirection="column" alignItems="center" gap={1}>
+                  <Client key="hp" module="./micro.tsx" props={hpProps} width={BOUTON_COLS} height={BOUTON_LIGNES} />
+                  <Text color={couleurHp} dimColor={!lue} bold={lue}>{legendeHp}</Text>
+                </Box>
+              )}
             </Box>
           </Box>
-          <Text dimColor>Clique le micro et parle ; 1,5 s de silence et c'est envoyé. Espace : reparler.</Text>
+          <Text dimColor>Clique le micro et parle ; 1,5 s de silence et c'est envoyé. Clique le haut-parleur pour la voix.</Text>
         </Box>
       </Box>
     )
