@@ -48,7 +48,7 @@ const ACCENTS: Record<Humeur, string> = {
   ecrit: '#FFB547',
   cherche: '#4DFFB4',
   joie: '#FFD34D',
-  ecoute: '#FF4D6D',
+  ecoute: '#B48CFF', // violet doux : attentif, pas une alarme
   parle: '#7FE7FF',
 }
 const NB_IMAGES = 12 // 3 s de boucle à 4 images par seconde
@@ -88,7 +88,7 @@ const MASQUE: [number, number][] = [
 ]
 
 type Yeux = 'ouverts' | 'fermes' | 'heureux' | 'bas'
-type Bouche = 'ligne' | 'sourire' | 'parle' | 'egaliseur'
+type Bouche = 'ligne' | 'sourire' | 'parle'
 
 function visage(s: string, yeux: Yeux, bouche: Bouche, t: number, dx = 0): Forme[] {
   const f: Forme[] = [{ k: 'poly', p: MASQUE, c: al(s, 0.13) }]
@@ -132,12 +132,23 @@ function visage(s: string, yeux: Yeux, bouche: Bouche, t: number, dx = 0): Forme
       f.push({ k: 'ellipse', x: 32, y: 39.5, rx: 3.6, ry: 0.5 + ouvert * 0.6, c: al(BLANC, 0.9) })
       break
     }
-    case 'egaliseur':
-      for (let i = 0; i < 5; i++) {
-        const h = 0.6 + 2.2 * Math.abs(Math.sin(i * 1.9 + (t * Math.PI) / 3))
-        f.push(trait(29 + i * 1.5, 39.5 - h / 2, 29 + i * 1.5, 39.5 + h / 2, 0.8, ACCENTS.ecoute))
-      }
-      break
+  }
+  return f
+}
+
+// L'écoute : des ondes arrivent des deux côtés et se resserrent vers le visage ;
+// les « oreilles » (récepteurs sur les tempes) s'allument quand une onde les atteint.
+function ondesEntrantes(c: string, t: number): Forme[] {
+  const f: Forme[] = []
+  for (let k = 0; k < 3; k++) {
+    const phase = ((t + k * 4) % NB_IMAGES) / NB_IMAGES // 0 = loin, 1 = arrivée
+    const r = 30 - phase * 9
+    const o = 0.15 + 0.75 * phase
+    f.push(arc(r, 1.1, 245, 295, al(c, o)), arc(r, 1.1, 65, 115, al(c, o)))
+  }
+  const capte = 0.45 + 0.55 * Math.abs(Math.sin((t * Math.PI) / 4))
+  for (const [x, a0, a1] of [[19.2, 200, 340], [44.8, 20, 160]] as const) {
+    f.push(arc(2.6, 2.2, a0, a1, al(c, 0.25 * capte), x, 28), arc(2.6, 0.9, a0, a1, al(c, capte), x, 28))
   }
   return f
 }
@@ -173,9 +184,10 @@ function image(h: Humeur, t: number, halo = true): Forme[] {
   for (let i = 0; i < 24; i++) f.push(arc(25.5, 1.3, i * 15 - 1.5, i * 15 + 1.5, al(s, i % 6 === 0 ? 0.85 : 0.35)))
   const rot = dort ? 0 : t * 7.5
   for (let k = 0; k < 4; k++) f.push(...arcLumineux(28.5, 1.1, k * 90 + rot, k * 90 + rot + 62, s, dort ? 0.5 : 1, halo))
-  const voix = h === 'ecoute' || h === 'parle'
-  if (voix) {
-    f.push(...egaliseurCirculaire(h === 'parle' ? BLANC : CYAN, t))
+  if (h === 'parle') {
+    f.push(...egaliseurCirculaire(BLANC, t))
+  } else if (h === 'ecoute') {
+    f.push(...ondesEntrantes(accent, t))
   } else {
     const inv = dort ? 0 : -t * 10
     for (let k = 0; k < 3; k++) f.push(...arcLumineux(22.5, 1.8, k * 120 + inv, k * 120 + inv + 75, accent, dort ? 0.45 : 1, halo))
@@ -209,7 +221,7 @@ function image(h: Humeur, t: number, halo = true): Forme[] {
 
   // le visage
   const yeux: Yeux = dort ? 'fermes' : h === 'joie' ? 'heureux' : h === 'ecrit' ? 'bas' : 'ouverts'
-  const bouche: Bouche = h === 'joie' ? 'sourire' : h === 'parle' ? 'parle' : h === 'ecoute' ? 'egaliseur' : 'ligne'
+  const bouche: Bouche = h === 'joie' ? 'sourire' : h === 'parle' ? 'parle' : 'ligne'
   const regard = h === 'cherche' ? ([-1.5, -1, 0, 1, 1.5, 1, 0, -1, -1.5, -1, 0, 1][t] ?? 0) : 0
   f.push(...visage(s, yeux, bouche, t, regard))
 
@@ -224,9 +236,6 @@ function image(h: Humeur, t: number, halo = true): Forme[] {
       if (phase > 8) continue
       f.push(...lettreZ(50 + phase * 0.5, 15 - phase * 1.2, 2.5 + phase * 0.3, al(VEILLE, 1 - phase / 10)))
     }
-  }
-  if (h === 'ecoute') {
-    f.push(cercle(56, 8, 3.2, al(ROUGE, t % 2 === 0 ? 0.3 : 0.1)), cercle(56, 8, 1.9, t % 2 === 0 ? ROUGE : '#5A1422'))
   }
   if (h === 'ecrit' || h === 'lit') {
     // un petit bloc de « texte » holographique dans le coin, qui se remplit
@@ -253,7 +262,7 @@ function vague(k: number, t: number, vive: string, moyenne: string, eteinte: str
   return v === 0 ? vive : v === 1 ? moyenne : eteinte
 }
 
-// Le micro de studio : capsule à grille, étrier, pied ; en écoute, grille rouge et ondes.
+// Le micro de studio : capsule à grille, étrier, pied ; en écoute, grille violette et ondes.
 function microFormes(actif: boolean, t: number): Forme[] {
   const acc = actif ? ACCENTS.ecoute : CYAN
   const f: Forme[] = [rect(0, 0, 40, 40, FOND, 7)]
@@ -276,7 +285,7 @@ function microFormes(actif: boolean, t: number): Forme[] {
   // l'étrier, le pied, le socle
   f.push(arc(8.5, 1.5, 90, 270, ACIER, 20, 17), trait(11.5, 12.5, 11.5, 17, 1.5, ACIER), trait(28.5, 12.5, 28.5, 17, 1.5, ACIER))
   f.push(trait(20, 25.5, 20, 32, 1.6, ACIER), rect(12, 32, 16, 2.6, ACIER, 1.3))
-  if (actif) f.push(cercle(34.5, 5.5, 2.2, t % 2 === 0 ? ROUGE : '#5A1422'))
+  if (actif) f.push(cercle(34.5, 5.5, 2.2, al(acc, t % 2 === 0 ? 1 : 0.35)))
   return f
 }
 
