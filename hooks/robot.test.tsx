@@ -52,22 +52,29 @@ test('le bouton « Parler à Claude » écoute au micro puis envoie ce qui a ét
     return { text: e.text }
   })
 
-  // le micro et le haut-parleur sont des Client (terminal et bureau)
+  // le micro et le haut-parleur sont des Client dans le terminal
   const t = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await t.findAll({ type: 'Client' })).map(c => c.props.key)).toEqual(['micro', 'hp'])
   expect((await t.find({ type: 'Text', text: /espace : parler/ }))?.text).toContain('clic ou espace')
   await t.unmount()
+  // ailleurs (bureau, mobile) : dessins vectoriels + boutons natifs, pas de Client
+  // (sur le bureau, les caractères en police proportionnelle rendaient mal)
+  for (const surface of ['desktop', 'mobile'] as const) {
+    const d = await $.ui.mount({ ...PANE, surface })
+    expect((await d.findAll({ type: 'Client' })).length).toBe(0)
+    expect((await d.findAll({ type: 'Svg' })).length).toBe(3)
+    expect(await d.find({ key: 'parler' })).toBeTruthy()
+    expect(await d.find({ key: 'lire' })).toBeTruthy()
+    await d.unmount()
+  }
+  // sur le bureau, le bouton sous le micro lance l'écoute
   const d = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await d.findAll({ type: 'Client' })).map(c => c.props.key)).toEqual(['micro', 'hp'])
-  expect((await d.findAll({ type: 'Svg' })).length).toBe(1) // le robot
+  await d.press({ key: 'parler' })
+  for (let i = 0; i < 50 && envoyes.length === 0; i++) await d.find({ key: 'parler' })
+  expect(envoyes).toEqual(['Quelle heure est-il ?'])
   await d.unmount()
-  // pas de Client sur mobile : le micro y reste un dessin et un bouton
-  const m = await $.ui.mount({ ...PANE, surface: 'mobile' })
-  expect(await m.find({ key: 'parler' })).toBeTruthy()
-  expect(await m.find({ key: 'lire' })).toBeTruthy()
-  await m.unmount()
 
-  for (const surface of ['terminal', 'desktop'] as const) {
+  for (const surface of ['terminal'] as const) {
     envoyes.length = 0
     appels.length = 0
     const ui = await $.ui.mount({ ...PANE, surface })
@@ -128,7 +135,14 @@ test('chaque SVG tient dans la limite des surfaces', async () => {
 
 test('un clic sur le haut-parleur active et coupe la voix, la légende le dit', async ($, on) => {
   on('clock.now', () => ({ value: 1763380800000 }))
-  for (const surface of ['terminal', 'desktop'] as const) {
+  const d = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await d.find({ key: 'lire' }))?.props.label).toContain('COUPÉE')
+  await d.press({ key: 'lire' })
+  for (let i = 0; i < 20 && !String((await d.find({ key: 'lire' }))?.props.label).includes('ACTIVÉE'); i++);
+  expect((await d.find({ key: 'lire' }))?.props.label).toContain('ACTIVÉE')
+  await d.press({ key: 'lire' })
+  await d.unmount()
+  for (const surface of ['terminal'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     const legende = async () => (await ui.find({ type: 'Text', text: /VOIX/ }))?.text ?? ''
     expect(await legende()).toContain('COUPÉE')

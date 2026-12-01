@@ -730,8 +730,6 @@ function pourLOral(texte: string, max = 700): string {
 
 // État du module (repart à zéro à chaque rechargement, ce qui est voulu).
 let image0 = 0
-// surfaces où le micro en Client a échoué (repli sur le Svg et un bouton)
-const clientEnPanne = new Set<string>()
 let finJoie: { cancel: () => void } | undefined
 let enEcoute = false
 // Claude a déjà parlé lui-même (outil speak) pendant ce tour : ne pas relire sa réponse.
@@ -880,12 +878,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Si une surface ne sait pas dessiner le micro en Client, on revient au dessin + bouton.
-  on('ui.fault', async ($, e, next) => {
-    if (e.element === 'micro' || e.element === 'hp') clientEnPanne.add(e.surface)
-    return next(e)
-  })
-
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const etat = await read($, humeur)
     const liste = await read($, actions)
@@ -937,9 +929,10 @@ export const register: Register = on => {
       )
     }
 
-    const table = $.ui.resolve(e)
-    const { Box, Text, Svg, Button } = table
-    const Client = e.surface === 'desktop' && 'Client' in table && !clientEnPanne.has(e.surface) ? table.Client : undefined
+    // Bureau, mobile, éditeur : dessins vectoriels animés + bouton natif dessous. Le micro en
+    // Client (caractères) n'est pas utilisé ici : la police proportionnelle du bureau coupe
+    // les lignes en « … » et laisse des bandes entre elles ; un Svg ne prend pas de clic.
+    const { Box, Text, Svg, Button } = $.ui.resolve(e)
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column" alignItems="center">
@@ -957,33 +950,15 @@ export const register: Register = on => {
         <Box flexDirection="column" alignItems="center" gap={1}>
           <Box flexDirection="row" gap={4} justifyContent="center">
             <Box flexDirection="column" alignItems="center" gap={1}>
-              {!Client ? (
-                <Box flexDirection="column" alignItems="center" gap={1}>
-                  <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
-                  <Button key="parler" hotkey="p" variant="primary" label={legendeMicro} onPress={appuiParler} />
-                </Box>
-              ) : (
-                <Box flexDirection="column" alignItems="center" gap={1}>
-                  <Client key="micro" module="./micro.tsx" props={microProps} width={BOUTON_COLS} height={BOUTON_LIGNES} />
-                  <Text color={ecoute ? ACCENTS.ecoute : CYAN} bold>{legendeMicro}</Text>
-                </Box>
-              )}
+              <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
+              <Button key="parler" hotkey="p" variant="primary" label={ecoute ? "● J'ÉCOUTE…" : '🎤 Parler'} onPress={appuiParler} />
             </Box>
             <Box flexDirection="column" alignItems="center" gap={1}>
-              {!Client ? (
-                <Box flexDirection="column" alignItems="center" gap={1}>
-                  <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
-                  <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
-                </Box>
-              ) : (
-                <Box flexDirection="column" alignItems="center" gap={1}>
-                  <Client key="hp" module="./micro.tsx" props={hpProps} width={BOUTON_COLS} height={BOUTON_LIGNES} />
-                  <Text color={couleurHp} dimColor={!lue} bold={lue}>{legendeHp}</Text>
-                </Box>
-              )}
+              <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
+              <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
             </Box>
           </Box>
-          <Text dimColor>Clique le micro et parle ; 1,5 s de silence et c'est envoyé. Clique le haut-parleur pour la voix.</Text>
+          <Text dimColor size="footnote">Parle après le clic ; 1,5 s de silence et c'est envoyé. Touches p et v.</Text>
         </Box>
       </Box>
     )
