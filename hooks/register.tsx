@@ -703,10 +703,20 @@ const LEGENDES: Record<Humeur, string> = {
 }
 
 function texteMcp(r: { content: readonly unknown[] }): string {
-  return r.content
+  const brut = r.content
     .map(b => (b && typeof b === 'object' && 'text' in b && typeof b.text === 'string' ? b.text : ''))
     .join(' ')
     .trim()
+  // FastMCP peut emballer une chaîne en {"result": "..."} : on la déballe.
+  if (brut.startsWith('{')) {
+    try {
+      const o: unknown = JSON.parse(brut)
+      if (o && typeof o === 'object' && 'result' in o && typeof o.result === 'string') return o.result.trim()
+    } catch {
+      // pas du JSON : on garde le texte tel quel
+    }
+  }
+  return brut
 }
 
 // Une réponse écrite rendue lisible à l'oral : sans code, sans markdown, pas trop longue.
