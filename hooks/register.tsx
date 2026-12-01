@@ -19,13 +19,16 @@ const actions = atom({ plugin: 'robot-activite', key: 'actions' } as const, [] a
 })
 // Lire les réponses de Claude à voix haute (MCP voix, outil speak).
 const voixLue = atom({ plugin: 'robot-activite', key: 'voixLue' } as const, false, { shape: 'voixLue-1' })
+// L'image du micro animé, avancée seulement pendant l'écoute.
+const microImage = atom({ plugin: 'robot-activite', key: 'microImage' } as const, 0, { shape: 'microImage-1' })
 
 // Le serveur MCP de voix locale (~/mcp/voix) : listen, speak.
 const SERVEUR_VOIX = 'voix'
 
-// ───────────────────────── Le robot, en formes vectorielles ─────────────────────────
+// ───────────────────── Le robot : une IA holographique façon HUD ─────────────────────
 // Une seule géométrie (viewBox 64×64) sert à la fois au SVG animé (bureau, VS Code,
-// mobile) et aux pixels du terminal, qui n'a pas d'élément Svg.
+// mobile) et aux pixels du terminal, qui n'a pas d'élément Svg. Fond bleu nuit, anneaux
+// qui tournent, visage d'androïde en hologramme cyan ; la couleur d'accent dit l'humeur.
 
 type Forme =
   | { k: 'rect'; x: number; y: number; w: number; h: number; r?: number; c: string }
@@ -33,21 +36,28 @@ type Forme =
   | { k: 'ellipse'; x: number; y: number; rx: number; ry: number; c: string }
   | { k: 'trait'; x1: number; y1: number; x2: number; y2: number; l: number; c: string }
   | { k: 'poly'; p: [number, number][]; c: string }
+  // un arc de cercle épais ; angles en degrés, 0 en haut, sens horaire
+  | { k: 'arc'; x: number; y: number; r: number; l: number; a0: number; a1: number; c: string }
 
-const ORANGE = '#E8762B'
-const ORANGE_FONCE = '#B5531A'
-const ECRAN = '#3A2A20'
-const OEIL = '#FFE7CF'
-const CLAIR = '#FFD9B8'
-const GRIS = '#4A4A4A'
-const VERRE = '#9FD3F0'
-const PAPIER = '#FAF7F0'
-const CRAYON = '#F5C542'
-const BLEU_Z = '#8FA3FF'
-const ROUGE = '#FF4D4D'
-const VERT = '#4CC38A'
-const OMBRE = '#00000033'
-const NB_IMAGES = 8
+const CYAN = '#3FD0FF'
+const VEILLE = '#2A6F9E'
+const BLANC = '#E8FDFF'
+const FOND = '#050C17'
+const ROUGE = '#FF3355'
+const ACCENTS: Record<Humeur, string> = {
+  dort: VEILLE,
+  lit: CYAN,
+  ecrit: '#FFB547',
+  cherche: '#4DFFB4',
+  joie: '#FFD34D',
+  ecoute: '#FF4D6D',
+  parle: '#7FE7FF',
+}
+const NB_IMAGES = 12 // 3 s de boucle à 4 images par seconde
+
+// '#RRGGBB' + opacité → '#RRGGBBAA'
+const al = (c: string, opacite: number): string =>
+  c.slice(0, 7) + Math.round(Math.max(0, Math.min(1, opacite)) * 255).toString(16).padStart(2, '0')
 
 const trait = (x1: number, y1: number, x2: number, y2: number, l: number, c: string): Forme => ({
   k: 'trait', x1, y1, x2, y2, l, c,
@@ -56,235 +66,235 @@ const cercle = (x: number, y: number, r: number, c: string): Forme => ({ k: 'cer
 const rect = (x: number, y: number, w: number, h: number, c: string, r = 0): Forme => ({
   k: 'rect', x, y, w, h, r, c,
 })
+const arc = (r: number, l: number, a0: number, a1: number, c: string, x = 32, y = 32): Forme => ({
+  k: 'arc', x, y, r, l, a0, a1, c,
+})
+const point = (angle: number, r: number, x = 32, y = 32): [number, number] => {
+  const rad = (angle * Math.PI) / 180
+  return [x + r * Math.sin(rad), y - r * Math.cos(rad)]
+}
 
-function decaler(formes: Forme[], dx: number, dy: number): Forme[] {
-  return formes.map(f => {
-    switch (f.k) {
-      case 'rect': return { ...f, x: f.x + dx, y: f.y + dy }
-      case 'cercle': return { ...f, x: f.x + dx, y: f.y + dy }
-      case 'ellipse': return { ...f, x: f.x + dx, y: f.y + dy }
-      case 'trait': return { ...f, x1: f.x1 + dx, y1: f.y1 + dy, x2: f.x2 + dx, y2: f.y2 + dy }
-      case 'poly': return { ...f, p: f.p.map(([x, y]) => [x + dx, y + dy] as [number, number]) }
+// Un arc lumineux : un halo large et pâle sous un trait net.
+function arcLumineux(r: number, l: number, a0: number, a1: number, c: string, force = 1): Forme[] {
+  return [arc(r, l + 2.4, a0, a1, al(c, 0.22 * force)), arc(r, l, a0, a1, al(c, 0.95 * force))]
+}
+
+function lettreZ(x: number, y: number, s: number, c: string): Forme[] {
+  return [trait(x, y, x + s, y, 0.9, c), trait(x + s, y, x, y + s, 0.9, c), trait(x, y + s, x + s, y + s, 0.9, c)]
+}
+
+// Le visage : un masque d'androïde aux arêtes vives, en hologramme translucide.
+const MASQUE: [number, number][] = [
+  [25, 15], [39, 15], [43, 19], [44, 27], [42, 36], [37, 43], [32, 45], [27, 43], [22, 36], [20, 27], [21, 19],
+]
+
+type Yeux = 'ouverts' | 'fermes' | 'heureux' | 'bas'
+type Bouche = 'ligne' | 'sourire' | 'parle' | 'egaliseur'
+
+function visage(s: string, yeux: Yeux, bouche: Bouche, t: number, dx = 0): Forme[] {
+  const f: Forme[] = [{ k: 'poly', p: MASQUE, c: al(s, 0.13) }]
+  for (let i = 0; i < MASQUE.length; i++) {
+    const [x1, y1] = MASQUE[i] ?? [0, 0]
+    const [x2, y2] = MASQUE[(i + 1) % MASQUE.length] ?? [0, 0]
+    f.push(trait(x1, y1, x2, y2, 0.9, al(s, 0.85)))
+  }
+  // coutures du masque : front, arête du nez, pommettes, cou
+  f.push(
+    trait(32, 15, 32, 21, 0.6, al(s, 0.45)),
+    trait(25, 21, 39, 21, 0.6, al(s, 0.35)),
+    trait(32, 30, 32, 35, 0.6, al(s, 0.4)),
+    trait(22, 33, 28, 37.5, 0.6, al(s, 0.5)),
+    trait(42, 33, 36, 37.5, 0.6, al(s, 0.5)),
+    trait(29, 44.5, 28.5, 49, 0.8, al(s, 0.4)),
+    trait(35, 44.5, 35.5, 49, 0.8, al(s, 0.4)),
+  )
+  const dy = yeux === 'bas' ? 1.2 : 0
+  if (yeux === 'fermes') {
+    f.push(trait(24, 29.5, 29.5, 29.8, 0.7, al(s, 0.7)), trait(40, 29.5, 34.5, 29.8, 0.7, al(s, 0.7)))
+  } else if (yeux === 'heureux') {
+    f.push(arc(3, 1, 290, 70, BLANC, 27, 31), arc(3, 1, 290, 70, BLANC, 37, 31))
+  } else {
+    f.push(
+      { k: 'ellipse', x: 27 + dx, y: 29 + dy, rx: 5, ry: 2.6, c: al(s, 0.3) },
+      { k: 'ellipse', x: 37 + dx, y: 29 + dy, rx: 5, ry: 2.6, c: al(s, 0.3) },
+      { k: 'poly', p: [[23.5 + dx, 27.5 + dy], [30 + dx, 28.6 + dy], [29.6 + dx, 30.2 + dy], [24.5 + dx, 29.6 + dy]], c: BLANC },
+      { k: 'poly', p: [[40.5 + dx, 27.5 + dy], [34 + dx, 28.6 + dy], [34.4 + dx, 30.2 + dy], [39.5 + dx, 29.6 + dy]], c: BLANC },
+    )
+  }
+  switch (bouche) {
+    case 'ligne':
+      f.push(trait(28.5, 39.5, 35.5, 39.5, 0.9, al(s, 0.8)))
+      break
+    case 'sourire':
+      f.push(arc(5, 1, 125, 235, BLANC, 32, 35))
+      break
+    case 'parle': {
+      const ouvert = [0.4, 1.4, 2.2, 1, 1.8, 0.6, 2.4, 1.2, 0.5, 1.9, 1, 0.4][t] ?? 1
+      f.push({ k: 'ellipse', x: 32, y: 39.5, rx: 3.6, ry: 0.5 + ouvert * 0.6, c: al(BLANC, 0.9) })
+      break
     }
-  })
+    case 'egaliseur':
+      for (let i = 0; i < 5; i++) {
+        const h = 0.6 + 2.2 * Math.abs(Math.sin(i * 1.9 + (t * Math.PI) / 3))
+        f.push(trait(29 + i * 1.5, 39.5 - h / 2, 29 + i * 1.5, 39.5 + h / 2, 0.8, ACCENTS.ecoute))
+      }
+      break
+  }
+  return f
 }
 
-function lettreZ(x: number, y: number, s: number): Forme[] {
-  return [
-    trait(x, y, x + s, y, 2, BLEU_Z),
-    trait(x + s, y, x, y + s, 2, BLEU_Z),
-    trait(x, y + s, x + s, y + s, 2, BLEU_Z),
-  ]
+// Le cercle d'égaliseur autour du visage : la voix rendue visible.
+function egaliseurCirculaire(c: string, t: number): Forme[] {
+  const f: Forme[] = []
+  for (let i = 0; i < 36; i++) {
+    const v =
+      Math.abs(Math.sin(i * 1.7 + (t * Math.PI) / 3)) * (0.45 + 0.55 * Math.abs(Math.sin(i * 0.45 - (t * Math.PI) / 2)))
+    const [x1, y1] = point(i * 10, 20.5)
+    const [x2, y2] = point(i * 10, 21.2 + v * 5)
+    f.push(trait(x1, y1, x2, y2, 1.2, al(c, 0.45 + v * 0.55)))
+  }
+  return f
 }
-
-function tete(yeux: Forme[], antenne = ORANGE): Forme[] {
-  return [
-    trait(32, 6, 32, 13, 2, ORANGE_FONCE),
-    cercle(32, 5, 3, antenne),
-    rect(14, 12, 36, 22, ORANGE, 6),
-    rect(18, 16, 28, 14, ECRAN, 4),
-    ...yeux,
-  ]
-}
-
-function corps(): Forme[] {
-  return [
-    rect(28, 33, 8, 5, ORANGE_FONCE),
-    rect(16, 37, 32, 18, ORANGE, 5),
-    cercle(32, 46, 4, CLAIR),
-    rect(21, 55, 7, 6, ORANGE_FONCE, 2),
-    rect(36, 55, 7, 6, ORANGE_FONCE, 2),
-  ]
-}
-
-function bras(x1: number, y1: number, x2: number, y2: number): Forme[] {
-  return [trait(x1, y1, x2, y2, 4, ORANGE_FONCE), cercle(x2, y2, 3, ORANGE)]
-}
-
-const ombre = (largeur: number): Forme => ({ k: 'ellipse', x: 32, y: 62, rx: largeur, ry: 1.6, c: OMBRE })
-
-const yeuxOuverts = (dx = 0, dy = 0) => [cercle(26 + dx, 23 + dy, 3.5, OEIL), cercle(38 + dx, 23 + dy, 3.5, OEIL)]
 
 function image(h: Humeur, t: number): Forme[] {
-  switch (h) {
-    case 'dort': {
-      const souffle = t % 4 < 2 ? 0 : 1
-      const yeux = [rect(22, 23, 8, 2, OEIL, 1), rect(34, 23, 8, 2, OEIL, 1)]
-      const zs: Forme[] = []
-      for (let i = 0; i < 3; i++) {
-        const phase = (t + i * 3) % NB_IMAGES
-        if (phase > 5) continue
-        const taille = 4 + phase * 0.7
-        zs.push(...lettreZ(50 + phase * 0.8, 16 - phase * 2.4, taille))
-      }
-      return [
-        ombre(14),
-        ...decaler([...corps(), ...bras(16, 41, 13, 52), ...bras(48, 41, 51, 52), ...tete(yeux, ORANGE_FONCE)], 0, souffle),
-        ...zs,
-      ]
+  const dort = h === 'dort'
+  const s = dort ? VEILLE : CYAN
+  const accent = ACCENTS[h]
+  const f: Forme[] = []
+
+  // fond, halo et coins de viseur
+  f.push(rect(0, 0, 64, 64, FOND, 9))
+  const souffle = dort ? 0.6 + 0.4 * Math.abs(Math.sin((t * Math.PI) / 12)) : 1
+  f.push(cercle(32, 32, 30, al(s, 0.07 * souffle)), cercle(32, 32, 19.5, al(s, 0.08 * souffle)))
+  for (const [cx, cy, sx, sy] of [[3, 3, 1, 1], [61, 3, -1, 1], [3, 61, 1, -1], [61, 61, -1, -1]] as const) {
+    f.push(trait(cx, cy, cx + 6 * sx, cy, 1, al(s, 0.75)), trait(cx, cy, cx, cy + 6 * sy, 1, al(s, 0.75)))
+  }
+
+  // graduations fixes, anneau extérieur qui tourne, anneau d'accent en sens inverse
+  for (let i = 0; i < 24; i++) f.push(arc(25.5, 1.3, i * 15 - 1.5, i * 15 + 1.5, al(s, i % 6 === 0 ? 0.85 : 0.35)))
+  const rot = dort ? 0 : t * 7.5
+  for (let k = 0; k < 4; k++) f.push(...arcLumineux(28.5, 1.1, k * 90 + rot, k * 90 + rot + 62, s, dort ? 0.5 : 1))
+  const voix = h === 'ecoute' || h === 'parle'
+  if (voix) {
+    f.push(...egaliseurCirculaire(h === 'parle' ? BLANC : CYAN, t))
+  } else {
+    const inv = dort ? 0 : -t * 10
+    for (let k = 0; k < 3; k++) f.push(...arcLumineux(22.5, 1.8, k * 120 + inv, k * 120 + inv + 75, accent, dort ? 0.45 : 1))
+  }
+  f.push(arc(19.5, 0.6, 0, 360, al(s, 0.35)))
+
+  // ce qui passe derrière le visage
+  if (h === 'cherche') {
+    const balai = t * 30
+    for (let j = 0; j < 4; j++) {
+      const a0 = balai - 48 + j * 12
+      f.push({ k: 'poly', p: [[32, 32], point(a0, 27), point(a0 + 6, 27), point(a0 + 12, 27)], c: al(accent, 0.06 + j * 0.06) })
     }
-    case 'lit': {
-      const balayage = [-6, -4, -2, 0, 2, 4, 2, -2][t] ?? 0
-      const lx = 40 + balayage
-      return [
-        ombre(14),
-        ...corps(),
-        ...tete(yeuxOuverts(balayage > 0 ? 1 : -1, 1)),
-        // un livre dans la main gauche
-        ...bras(16, 41, 11, 46),
-        rect(4, 38, 12, 15, PAPIER, 1),
-        trait(6, 42, 14, 42, 1, GRIS),
-        trait(6, 45, 14, 45, 1, GRIS),
-        trait(6, 48, 12, 48, 1, GRIS),
-        // la loupe dans la main droite
-        trait(lx + 5, 31, lx + 11, 38, 3, GRIS),
-        ...bras(48, 41, lx + 11, 38),
-        cercle(lx, 26, 7.5, GRIS),
-        cercle(lx, 26, 5.5, VERRE),
-        cercle(lx - 2, 24, 1.5, '#FFFFFF'),
-      ]
-    }
-    case 'ecrit': {
-      const px = 22 + (t % 4) * 5
-      const py = 54 + (t >= 4 ? 3 : 0)
-      const lignes: Forme[] = []
-      for (let i = 0; i < t; i++) {
-        const lx = 22 + (i % 4) * 5
-        const ly = 54 + (i >= 4 ? 3 : 0)
-        lignes.push(trait(lx - 1, ly, lx + 3, ly - 0.5, 1, GRIS))
-      }
-      return [
-        ombre(14),
-        ...corps(),
-        ...tete(yeuxOuverts(0, 2)),
-        ...bras(16, 41, 19, 52),
-        rect(17, 49, 30, 13, PAPIER, 1),
-        ...lignes,
-        ...bras(48, 41, px + 9, py - 12),
-        trait(px, py, px + 11, py - 15, 4, CRAYON),
-        trait(px + 10, py - 13.5, px + 12, py - 16.5, 4, '#E88A9A'),
-        trait(px, py, px + 2.2, py - 3, 2.4, GRIS),
-      ]
-    }
-    case 'cherche': {
-      const tourne = [-3, -2, 0, 2, 3, 2, 0, -2][t] ?? 0
-      const jumelles: Forme[] = [
-        rect(28, 20, 8, 5, GRIS),
-        cercle(26, 23, 6.5, GRIS),
-        cercle(38, 23, 6.5, GRIS),
-        cercle(26, 23, 4, '#6BA4D8'),
-        cercle(38, 23, 4, '#6BA4D8'),
-        cercle(24.5, 21.5, 1.2, '#FFFFFF'),
-        cercle(36.5, 21.5, 1.2, '#FFFFFF'),
-      ]
-      return [
-        ombre(14),
-        ...corps(),
-        ...decaler([...tete([]), ...jumelles], tourne, 0),
-        ...bras(16, 41, 20 + tourne, 29),
-        ...bras(48, 41, 44 + tourne, 29),
-      ]
-    }
-    case 'ecoute': {
-      // un casque sur la tête, l'antenne rouge qui clignote (« j'enregistre »),
-      // une main sur l'écouteur et deux petits égaliseurs qui dansent
-      const hauteurs = [3, 7, 5, 9, 4, 8, 6, 2]
-      const barres: Forme[] = []
-      for (let i = 0; i < 2; i++) {
-        const g = hauteurs[(t + i * 3) % NB_IMAGES] ?? 4
-        const d = hauteurs[(t + i * 3 + 4) % NB_IMAGES] ?? 4
-        barres.push(rect(1 + i * 3, 23 - g / 2, 2, g, VERT, 1))
-        barres.push(rect(58 + i * 3, 23 - d / 2, 2, d, VERT, 1))
-      }
-      const penche = t % 4 < 2 ? 0 : 1
-      return [
-        ombre(14),
-        ...corps(),
-        ...decaler(
-          [
-            ...tete(yeuxOuverts(1, -1), t % 2 === 0 ? ROUGE : ORANGE_FONCE),
-            trait(11, 20, 15, 9, 2.5, GRIS),
-            trait(15, 9, 49, 9, 2.5, GRIS),
-            trait(49, 9, 53, 20, 2.5, GRIS),
-            rect(8, 16, 7, 13, GRIS, 3),
-            rect(49, 16, 7, 13, GRIS, 3),
-            rect(10, 19, 3, 7, ORANGE_FONCE, 1),
-            rect(51, 19, 3, 7, ORANGE_FONCE, 1),
-            { k: 'ellipse', x: 32, y: 28, rx: 2.5, ry: 1.5, c: OEIL },
-          ],
-          0,
-          penche,
-        ),
-        ...bras(16, 41, 13, 52),
-        ...bras(48, 41, 55, 30 + penche),
-        ...barres,
-      ]
-    }
-    case 'joie': {
-      const saut = [0, -3, -6, -8, -6, -3, 0, 0][t] ?? 0
-      const yeux: Forme[] = [
-        trait(22, 25, 26, 21, 2, OEIL), trait(26, 21, 30, 25, 2, OEIL),
-        trait(34, 25, 38, 21, 2, OEIL), trait(38, 21, 42, 25, 2, OEIL),
-        { k: 'poly', p: [[28, 27], [36, 27], [32, 30]], c: OEIL },
-      ]
-      const couleurs = ['#FF5D73', '#FFC93C', '#4CC38A', '#5B8DEF', '#B36BFF']
-      const confettis: Forme[] = []
-      for (let i = 0; i < 7; i++) {
-        const x = [2, 9, 54, 60, 5, 57, 11][i] ?? 2
-        const y = (i * 11 + t * 4) % 36
-        confettis.push(rect(x, y, 2.2, 2.2, couleurs[i % couleurs.length] ?? '#FFC93C'))
-      }
-      return [
-        ombre(14 + saut),
-        ...decaler(
-          [...corps(), ...bras(16, 41, 7, 30), ...bras(48, 41, 57, 30), ...tete(yeux, CRAYON)],
-          0,
-          saut,
-        ),
-        ...confettis,
-      ]
+    const [bx, by] = point(balai, 27)
+    f.push(trait(32, 32, bx, by, 0.9, al(accent, 0.9)))
+    for (const [angle, r] of [[40, 24], [130, 17], [215, 22], [300, 14]] as const) {
+      const depuis = (((balai - angle) % 360) + 360) % 360
+      const [px, py] = point(angle, r)
+      if (depuis < 200) f.push(cercle(px, py, 1.3, al(accent, 1 - depuis / 200)))
     }
   }
+  if (h === 'joie') {
+    for (let k = 0; k < 2; k++) {
+      const r = 6 + (((t + k * 6) % NB_IMAGES) / NB_IMAGES) * 26
+      f.push(arc(r, 1.2, 0, 360, al(accent, 0.85 * (1 - r / 33))))
+    }
+  }
+  if (h === 'ecrit') {
+    f.push(...arcLumineux(19.5, 1.4, 0, (t + 1) * 30, accent))
+  }
+
+  // le visage
+  const yeux: Yeux = dort ? 'fermes' : h === 'joie' ? 'heureux' : h === 'ecrit' ? 'bas' : 'ouverts'
+  const bouche: Bouche = h === 'joie' ? 'sourire' : h === 'parle' ? 'parle' : h === 'ecoute' ? 'egaliseur' : 'ligne'
+  const regard = h === 'cherche' ? ([-1.5, -1, 0, 1, 1.5, 1, 0, -1, -1.5, -1, 0, 1][t] ?? 0) : 0
+  f.push(...visage(s, yeux, bouche, t, regard))
+
+  // ce qui passe devant
+  if (h === 'lit') {
+    const y = 14 + (t / (NB_IMAGES - 1)) * 32
+    f.push(rect(20, y - 5, 24, 5, al(CYAN, 0.1)), rect(20, y - 2, 24, 2, al(CYAN, 0.22)), trait(18.5, y, 45.5, y, 0.8, BLANC))
+  }
+  if (dort) {
+    for (let i = 0; i < 3; i++) {
+      const phase = (t + i * 4) % NB_IMAGES
+      if (phase > 8) continue
+      f.push(...lettreZ(50 + phase * 0.5, 15 - phase * 1.2, 2.5 + phase * 0.3, al(VEILLE, 1 - phase / 10)))
+    }
+  }
+  if (h === 'ecoute') {
+    f.push(cercle(56, 8, 3.2, al(ROUGE, t % 2 === 0 ? 0.3 : 0.1)), cercle(56, 8, 1.9, t % 2 === 0 ? ROUGE : '#5A1422'))
+  }
+  if (h === 'ecrit' || h === 'lit') {
+    // un petit bloc de « texte » holographique dans le coin, qui se remplit
+    for (let i = 0; i < 3; i++) {
+      const n = Math.min(1, Math.max(0, (t - i * 3) / 3))
+      if (n > 0) f.push(trait(6, 51 + i * 2.6, 6 + n * [8, 6, 7][i]!, 51 + i * 2.6, 1, al(accent, 0.8)))
+    }
+    if (t % 2 === 0) f.push(rect(6 + [8, 6, 7][Math.min(2, Math.floor(t / 4))]! + 1, 57.6, 1.4, 1.8, accent))
+  }
+  return f
 }
 
-// ─── En SVG : les 8 images empilées, chacune visible à son tour (animation SMIL) ───
+// ─── En SVG : les images empilées, chacune visible à son tour (animation SMIL) ───
+
+function peinture(c: string, quoi: 'fill' | 'stroke'): string {
+  return c.length === 9
+    ? `${quoi}="${c.slice(0, 7)}" ${quoi}-opacity="${(parseInt(c.slice(7), 16) / 255).toFixed(2)}"`
+    : `${quoi}="${c}"`
+}
+
+const n2 = (x: number) => Number(x.toFixed(1))
 
 function formeSvg(f: Forme): string {
-  const couleur = (c: string) =>
-    c.length === 9 ? `"${c.slice(0, 7)}" fill-opacity="${(parseInt(c.slice(7), 16) / 255).toFixed(2)}"` : `"${c}"`
   switch (f.k) {
-    case 'rect': return `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="${f.r ?? 0}" fill=${couleur(f.c)}/>`
-    case 'cercle': return `<circle cx="${f.x}" cy="${f.y}" r="${f.r}" fill=${couleur(f.c)}/>`
-    case 'ellipse': return `<ellipse cx="${f.x}" cy="${f.y}" rx="${f.rx}" ry="${f.ry}" fill=${couleur(f.c)}/>`
-    case 'trait': return `<line x1="${f.x1}" y1="${f.y1}" x2="${f.x2}" y2="${f.y2}" stroke="${f.c}" stroke-width="${f.l}" stroke-linecap="round"/>`
-    case 'poly': return `<polygon points="${f.p.map(p => p.join(',')).join(' ')}" fill=${couleur(f.c)}/>`
+    case 'rect': return `<rect x="${n2(f.x)}" y="${n2(f.y)}" width="${n2(f.w)}" height="${n2(f.h)}" rx="${f.r ?? 0}" ${peinture(f.c, 'fill')}/>`
+    case 'cercle': return `<circle cx="${n2(f.x)}" cy="${n2(f.y)}" r="${n2(f.r)}" ${peinture(f.c, 'fill')}/>`
+    case 'ellipse': return `<ellipse cx="${n2(f.x)}" cy="${n2(f.y)}" rx="${n2(f.rx)}" ry="${n2(f.ry)}" ${peinture(f.c, 'fill')}/>`
+    case 'trait': return `<line x1="${n2(f.x1)}" y1="${n2(f.y1)}" x2="${n2(f.x2)}" y2="${n2(f.y2)}" ${peinture(f.c, 'stroke')} stroke-width="${f.l}" stroke-linecap="round"/>`
+    case 'poly': return `<polygon points="${f.p.map(([x, y]) => `${n2(x)},${n2(y)}`).join(' ')}" ${peinture(f.c, 'fill')}/>`
+    case 'arc': {
+      const etendue = (((f.a1 - f.a0) % 360) + 360) % 360 || 360
+      if (etendue >= 360) return `<circle cx="${f.x}" cy="${f.y}" r="${f.r}" fill="none" ${peinture(f.c, 'stroke')} stroke-width="${f.l}"/>`
+      const [x0, y0] = point(f.a0, f.r, f.x, f.y)
+      const [x1, y1] = point(f.a0 + etendue, f.r, f.x, f.y)
+      return `<path d="M${n2(x0)} ${n2(y0)}A${f.r} ${f.r} 0 ${etendue > 180 ? 1 : 0} 1 ${n2(x1)} ${n2(y1)}" fill="none" ${peinture(f.c, 'stroke')} stroke-width="${f.l}"/>`
+    }
   }
 }
 
+// Ce qui ne bouge pas d'une image à l'autre n'est écrit qu'une fois, sous les images
+// animées : le SVG reste sous la limite de taille des surfaces (128 Kio).
 const cacheSvg = new Map<Humeur, string>()
 function robotSvg(h: Humeur): string {
   const deja = cacheSvg.get(h)
   if (deja) return deja
+  const images = Array.from({ length: NB_IMAGES }, (_, i) => image(h, i).map(formeSvg))
+  const premiere = images[0] ?? []
+  const partout = new Set(premiere.filter(x => images.every(im => im.includes(x))))
+  const fixe = premiere.filter(x => partout.has(x))
+  const [fond, ...dessus] = fixe
   const temps = Array.from({ length: NB_IMAGES }, (_, i) => (i / NB_IMAGES).toFixed(3)).join(';')
-  const groupes = Array.from({ length: NB_IMAGES }, (_, i) => {
+  const groupes = images.map((im, i) => {
     const valeurs = Array.from({ length: NB_IMAGES }, (_, j) => (i === j ? 1 : 0)).join(';')
-    return `<g opacity="${i === 0 ? 1 : 0}"><animate attributeName="opacity" values="${valeurs}" keyTimes="${temps}" calcMode="discrete" dur="2s" repeatCount="indefinite"/>${image(h, i).map(formeSvg).join('')}</g>`
+    return `<g opacity="${i === 0 ? 1 : 0}"><animate attributeName="opacity" values="${valeurs}" keyTimes="${temps}" calcMode="discrete" dur="${NB_IMAGES / 4}s" repeatCount="indefinite"/>${im.filter(x => !partout.has(x)).join('')}</g>`
   }).join('')
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="160" height="160">${groupes}</svg>`
+  const filtre = `<defs><filter id="lueur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="0.7" result="flou"/><feMerge><feMergeNode in="flou"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="180" height="180">${filtre}${fond ?? ''}<g filter="url(#lueur)">${dessus.join('')}${groupes}</g></svg>`
   cacheSvg.set(h, svg)
   return svg
 }
 
-// ─── Dans le terminal : la même géométrie échantillonnée en pixels (demi-cases) ───
+// ─── Dans le terminal : la même géométrie, suréchantillonnée et fondue sur le fond ───
 
-const COLS = 32
-const LIGNES = 16 // 32 pixels de haut, deux par case
+const COLS = 36
+const LIGNES = 18 // 36 pixels de haut, deux par case
 const PAR_DEFAUT = 0x01000000
-
-function couleurPixel(c: string): number | undefined {
-  if (c.length === 9) return undefined // ombre translucide : ignorée en pixels
-  return parseInt(c.slice(1, 7), 16)
-}
+const SUR = 3 // 3×3 échantillons par pixel : des bords lissés
 
 function dedans(f: Forme, x: number, y: number): boolean {
   switch (f.k) {
@@ -305,7 +315,7 @@ function dedans(f: Forme, x: number, y: number): boolean {
       const k = n === 0 ? 0 : Math.max(0, Math.min(1, ((x - f.x1) * dx + (y - f.y1) * dy) / n))
       const ex = f.x1 + k * dx - x
       const ey = f.y1 + k * dy - y
-      return ex * ex + ey * ey <= (Math.max(f.l, 2) / 2) ** 2
+      return ex * ex + ey * ey <= (Math.max(f.l, 0.9) / 2) ** 2
     }
     case 'poly': {
       let interieur = false
@@ -316,19 +326,74 @@ function dedans(f: Forme, x: number, y: number): boolean {
       }
       return interieur
     }
+    case 'arc': {
+      const dx = x - f.x
+      const dy = y - f.y
+      if (Math.abs(Math.hypot(dx, dy) - f.r) > Math.max(f.l, 0.9) / 2) return false
+      const etendue = (((f.a1 - f.a0) % 360) + 360) % 360 || 360
+      if (etendue >= 360) return true
+      const angle = (Math.atan2(dx, -dy) * 180) / Math.PI
+      return (((angle - f.a0) % 360) + 360) % 360 <= etendue
+    }
   }
 }
 
-function pixel(formes: Forme[], px: number, py: number): number {
-  const x = (px + 0.5) * (64 / COLS)
-  const y = (py + 0.5) * (64 / (LIGNES * 2))
-  for (let i = formes.length - 1; i >= 0; i--) {
-    const f = formes[i]
-    if (!f) continue
-    const c = couleurPixel(f.c)
-    if (c !== undefined && dedans(f, x, y)) return c
+type Peinte = { f: Forme; r: number; g: number; b: number; a: number; x0: number; y0: number; x1: number; y1: number }
+
+function preparer(f: Forme): Peinte {
+  const r = parseInt(f.c.slice(1, 3), 16)
+  const g = parseInt(f.c.slice(3, 5), 16)
+  const b = parseInt(f.c.slice(5, 7), 16)
+  const a = f.c.length === 9 ? parseInt(f.c.slice(7, 9), 16) / 255 : 1
+  const boite = ((): [number, number, number, number] => {
+    switch (f.k) {
+      case 'rect': return [f.x, f.y, f.x + f.w, f.y + f.h]
+      case 'cercle': return [f.x - f.r, f.y - f.r, f.x + f.r, f.y + f.r]
+      case 'ellipse': return [f.x - f.rx, f.y - f.ry, f.x + f.rx, f.y + f.ry]
+      case 'trait': {
+        const m = Math.max(f.l, 0.9) / 2
+        return [Math.min(f.x1, f.x2) - m, Math.min(f.y1, f.y2) - m, Math.max(f.x1, f.x2) + m, Math.max(f.y1, f.y2) + m]
+      }
+      case 'poly': {
+        const xs = f.p.map(p => p[0])
+        const ys = f.p.map(p => p[1])
+        return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+      }
+      case 'arc': {
+        const m = f.r + Math.max(f.l, 0.9) / 2
+        return [f.x - m, f.y - m, f.x + m, f.y + m]
+      }
+    }
+  })()
+  return { f, r, g, b, a, x0: boite[0], y0: boite[1], x1: boite[2], y1: boite[3] }
+}
+
+// Couleur d'un point : les formes peintes l'une sur l'autre, avec leur transparence.
+// undefined : hors du fond, laissé à la couleur du terminal.
+function echantillon(formes: Peinte[], x: number, y: number): [number, number, number] | undefined {
+  let c: [number, number, number] | undefined
+  for (const p of formes) {
+    if (x < p.x0 || x > p.x1 || y < p.y0 || y > p.y1 || !dedans(p.f, x, y)) continue
+    if (!c || p.a >= 1) c = [p.r, p.g, p.b]
+    else c = [c[0] + (p.r - c[0]) * p.a, c[1] + (p.g - c[1]) * p.a, c[2] + (p.b - c[2]) * p.a]
   }
-  return PAR_DEFAUT
+  return c
+}
+
+function pixel(formes: Peinte[], px: number, py: number): number {
+  const echelle = 64 / COLS
+  let r = 0, g = 0, b = 0, n = 0
+  for (let i = 0; i < SUR; i++) {
+    for (let j = 0; j < SUR; j++) {
+      const c = echantillon(formes, (px + (i + 0.5) / SUR) * echelle, (py + (j + 0.5) / SUR) * echelle)
+      if (!c) continue
+      r += c[0]; g += c[1]; b += c[2]; n++
+    }
+  }
+  if (n * 2 < SUR * SUR) return PAR_DEFAUT
+  // arrondi à 4 près : moins de teintes différentes pour la palette du terminal
+  const q = (v: number) => Math.min(255, Math.round(v / n / 4) * 4)
+  return (q(r) << 16) | (q(g) << 8) | q(b)
 }
 
 const cacheCases = new Map<string, string>()
@@ -336,7 +401,7 @@ function robotCases(h: Humeur, t: number): string {
   const cle = `${h}:${t}`
   const deja = cacheCases.get(cle)
   if (deja) return deja
-  const formes = image(h, t)
+  const formes = image(h, t).map(preparer)
   const mots = new Uint32Array(COLS * LIGNES * 3)
   for (let row = 0; row < LIGNES; row++) {
     for (let col = 0; col < COLS; col++) {
@@ -355,6 +420,49 @@ function robotCases(h: Humeur, t: number): string {
   const cases = (new Uint8Array(mots.buffer) as Uint8Array & { toBase64: () => string }).toBase64()
   cacheCases.set(cle, cases)
   return cases
+}
+
+// ───────────────────── Le micro en ASCII : le bouton « Parler à Claude » ─────────────────────
+// 23 colonnes. Au repos : micro argenté, grille cyan, ondes pâles. En écoute : grille rouge
+// qui ondule et trois ondes qui partent du micro, l'une après l'autre.
+
+type Morceau = { t: string; c?: string; gras?: boolean; pale?: boolean }
+
+const ARGENT = '#C9D6E3'
+const ACIER = '#6F8296'
+const GRILLE = ['░', '▒', '▓', '▒']
+
+function micro(actif: boolean, p: number): Morceau[][] {
+  const grille = (ligne: number): Morceau => {
+    let t = ''
+    for (let col = 0; col < 5; col++) t += GRILLE[(col + ligne + (actif ? p : 0)) % GRILLE.length]
+    return { t, c: actif ? '#FF4D6D' : CYAN, gras: actif }
+  }
+  // les ondes : colonnes 2, 4, 6 à gauche et 16, 18, 20 à droite, sur les lignes 1 à 3
+  const onde = (k: number, ligne: number, gauche: boolean): Morceau => {
+    const t = gauche ? ['╭', '│', '╰'][ligne - 1]! : ['╮', '│', '╯'][ligne - 1]!
+    if (!actif) return { t, c: CYAN, pale: true }
+    const vague = (((p - k) % 3) + 3) % 3
+    return vague === 0 ? { t, c: '#FF4D6D', gras: true } : vague === 1 ? { t, c: '#B83A55' } : { t, c: '#4A1A26' }
+  }
+  const corps = (t: string): Morceau => ({ t, c: ARGENT })
+  const pied = (t: string): Morceau => ({ t, c: ACIER })
+  const ligneOndes = (l: number): Morceau[] => [
+    { t: '  ' }, onde(2, l, true), { t: ' ' }, onde(1, l, true), { t: ' ' }, onde(0, l, true), { t: ' ' },
+    corps('▐'), grille(l), corps('▌'),
+    { t: ' ' }, onde(0, l, false), { t: ' ' }, onde(1, l, false), { t: ' ' }, onde(2, l, false), { t: '  ' },
+  ]
+  return [
+    [{ t: '        ' }, corps('▗▄▄▄▄▄▖'), { t: '        ' }],
+    ligneOndes(1),
+    ligneOndes(2),
+    ligneOndes(3),
+    [{ t: '     ' }, pied('│'), { t: '  ' }, corps('▐'), grille(4), corps('▌'), { t: '  ' }, pied('│'), { t: '     ' }],
+    [{ t: '     ' }, pied('╰╮'), { t: ' ' }, corps('▝▀▀▀▀▀▘'), { t: ' ' }, pied('╭╯'), { t: '     ' }],
+    [{ t: '      ' }, pied('╰────┬────╯'), { t: '      ' }],
+    [{ t: '           ' }, pied('│'), { t: '           ' }],
+    [{ t: '      ' }, pied('╺━━━━┻━━━━╸'), { t: '      ' }],
+  ]
 }
 
 // ───────────────────────── Les actions, en français simple ─────────────────────────
@@ -435,7 +543,7 @@ function decrire(outil: string, e: Record<string, unknown>): Decrit {
       if (voix === 'listen')
         return { icone: '🎤', texte: "Je t'écoute au micro", humeur: 'ecoute' }
       if (voix === 'speak')
-        return { icone: '🔊', texte: `Je parle : « ${court(e.text, 34)} »` }
+        return { icone: '🔊', texte: `Je parle : « ${court(e.text, 34)} »`, humeur: 'parle' }
       if (outil.startsWith('mcp__')) {
         const morceaux = outil.split('__')
         const service = (morceaux[1] ?? '').replace(/^claude_ai_/, '').replace(/_/g, ' ')
@@ -454,12 +562,13 @@ function heure(ms: number): string {
 }
 
 const LEGENDES: Record<Humeur, string> = {
-  dort: 'Je me repose… z z z',
-  lit: 'Je lis attentivement',
-  ecrit: "J'écris",
-  cherche: 'Je cherche',
-  joie: "J'ai terminé !",
+  dort: 'En veille · je me repose',
+  lit: 'Analyse : je lis attentivement',
+  ecrit: "Écriture en cours…",
+  cherche: 'Balayage : je cherche',
+  joie: "Mission accomplie : j'ai terminé !",
   ecoute: "Je t'écoute…",
+  parle: 'Je te réponds…',
 }
 
 function texteMcp(r: { content: readonly unknown[] }): string {
@@ -538,9 +647,19 @@ async function lireAVoixHaute($: EngineInterface): Promise<void> {
   const texte = derniere ? pourLOral(derniere.text) : ''
   if (texte === '') return
   const branche = await $.mcp.connect(SERVEUR_VOIX)
-  if (branche.isConnected) await $.mcp.call(branche.server, 'speak', { text: texte })
+  if (!branche.isConnected) return
+  await update($, humeur, h => (h === 'joie' || h === 'dort' ? ('parle' as Humeur) : h))
+  try {
+    await $.mcp.call(branche.server, 'speak', { text: texte })
+  } finally {
+    await update($, humeur, h => (h === 'parle' ? 'dort' : h)).catch(() => undefined)
+  }
 }
 
+
+// exposé pour les tests : la taille du SVG de chaque humeur
+export const tailleSvg = (h: Humeur): number => robotSvg(h).length
+export const pourApercu = { robotSvg, robotCases, image, micro, COLS, LIGNES }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -555,6 +674,8 @@ export const register: Register = on => {
       image0 = (image0 + 1) % NB_IMAGES
       const etat = await read($, humeur)
       await $.ui.blit({ requestId: PANE, key: 'robot', cells: robotCases(etat, image0) })
+      // le micro ondule pendant l'écoute (un rendu du panneau toutes les 250 ms, seulement là)
+      if (etat === 'ecoute') await update($, microImage, n => (n + 1) % 12)
     })
 
     return next(e)
@@ -576,12 +697,14 @@ export const register: Register = on => {
     } catch {
       // le panneau ne doit jamais gêner le travail
     }
-    if (outilVoix(e.tool) !== 'listen') return next(e)
-    // Claude écoute lui-même au micro : le robot garde son casque jusqu'à la fin de l'écoute.
+    const voix = outilVoix(e.tool)
+    if (voix !== 'listen' && voix !== 'speak') return next(e)
+    // Claude écoute ou parle lui-même : le robot le montre jusqu'à la fin de l'appel.
+    if (voix === 'speak') await update($, humeur, () => 'parle' as Humeur).catch(() => undefined)
     try {
       return await next(e)
     } finally {
-      await update($, humeur, h => (h === 'ecoute' ? 'dort' : h)).catch(() => undefined)
+      await update($, humeur, h => (h === 'ecoute' || h === 'parle' ? 'dort' : h)).catch(() => undefined)
     }
   })
 
@@ -612,11 +735,15 @@ export const register: Register = on => {
     const etat = await read($, humeur)
     const liste = await read($, actions)
     const lue = await read($, voixLue)
+    const p = await read($, microImage)
     const ecoute = etat === 'ecoute'
-    const place = Math.max(3, (e.viewport?.rows ?? 30) - 31)
+    const place = Math.max(3, (e.viewport?.rows ?? 30) - 40)
     const appuiParler = () => void parler($)
     const appuiLire = () => void update($, voixLue, x => !x)
     const recentes = liste.slice(-place).reverse()
+    const dessin = micro(ecoute, p)
+    const legendeMicro = ecoute ? "● J'ÉCOUTE… PARLE MAINTENANT" : '◉ PARLER À CLAUDE'
+    const altRobot = `Le robot : ${LEGENDES[etat]}`
 
     if (e.surface === 'terminal') {
       const { Box, Text: T, Raster, Button: B } = $.ui.resolve(e)
@@ -624,7 +751,7 @@ export const register: Register = on => {
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="column" alignItems="center">
             <Raster key="robot" columns={COLS} rows={LIGNES} cells={robotCases(etat, image0)} />
-            <T color="#E8762B" bold>{LEGENDES[etat]}</T>
+            <T color={ACCENTS[etat] === VEILLE ? CYAN : ACCENTS[etat]} bold>{LEGENDES[etat]}</T>
           </Box>
           <Box flexDirection="column" flexGrow={1}>
             {recentes.length === 0 && <T dimColor>Rien pour l'instant.</T>}
@@ -634,10 +761,22 @@ export const register: Register = on => {
               </T>
             ))}
           </Box>
-          <Box flexDirection="column">
-            <T dimColor>{'─'.repeat(40)}</T>
-            <B key="parler" hotkey="p" variant="primary" label={ecoute ? "🎤 Je t'écoute…" : '🎤 Parler à Claude'} onPress={appuiParler} />
-            <B key="lire" hotkey="v" dimColor={!lue} label={lue ? '🔊 Réponses lues : oui' : '🔇 Réponses lues : non'} onPress={appuiLire} />
+          <Box flexDirection="column" alignItems="center">
+            <T color={CYAN} dimColor>{'─'.repeat(40)}</T>
+            <B key="micro" plain label="Parler à Claude (micro)" onPress={appuiParler}>
+              <T>
+                {dessin.map((ligne, i) => (
+                  <T>
+                    {ligne.map(m => (
+                      <T color={m.c} bold={m.gras} dimColor={m.pale}>{m.t}</T>
+                    ))}
+                    {i < dessin.length - 1 ? '\n' : ''}
+                  </T>
+                ))}
+              </T>
+            </B>
+            <B key="parler" hotkey="p" plain label={legendeMicro} onPress={appuiParler} />
+            <B key="lire" hotkey="v" plain dimColor={!lue} label={lue ? '🔊 Réponses lues : oui' : '🔇 Réponses lues : non'} onPress={appuiLire} />
           </Box>
         </Box>
       )
@@ -647,8 +786,8 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column" alignItems="center">
-          <Svg source={robotSvg(etat)} alt={`Le robot : ${LEGENDES[etat]}`} width={160} height={160} isInteractive />
-          <Text color="#E8762B" bold>{LEGENDES[etat]}</Text>
+          <Svg source={robotSvg(etat)} alt={altRobot} width={180} height={180} isInteractive />
+          <Text color={ACCENTS[etat] === VEILLE ? CYAN : ACCENTS[etat]} bold>{LEGENDES[etat]}</Text>
         </Box>
         <Box flexDirection="column" flexGrow={1}>
           {recentes.length === 0 && <Text dimColor>Rien pour l'instant.</Text>}
@@ -658,8 +797,20 @@ export const register: Register = on => {
             </Text>
           ))}
         </Box>
-        <Box flexDirection="column" gap={1}>
-          <Button key="parler" hotkey="p" variant="primary" label={ecoute ? "🎤 Je t'écoute…" : '🎤 Parler à Claude'} onPress={appuiParler} />
+        <Box flexDirection="column" alignItems="center" gap={1}>
+          <Button key="micro" label="Parler à Claude (micro)" onPress={appuiParler}>
+            <Text mono>
+              {dessin.map((ligne, i) => (
+                <Text mono>
+                  {ligne.map(m => (
+                    <Text mono color={m.c} bold={m.gras} dimColor={m.pale}>{m.t}</Text>
+                  ))}
+                  {i < dessin.length - 1 ? '\n' : ''}
+                </Text>
+              ))}
+            </Text>
+          </Button>
+          <Button key="parler" hotkey="p" variant="primary" label={legendeMicro} onPress={appuiParler} />
           <Button key="lire" hotkey="v" variant="secondary" label={lue ? '🔊 Réponses lues : oui' : '🔇 Réponses lues : non'} onPress={appuiLire} />
           <Text dimColor>Appuie, parle après le bip ; 1,5 s de silence et c'est envoyé.</Text>
         </Box>

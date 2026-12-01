@@ -4,14 +4,16 @@ Un mod pour Claude Code qui ajoute à droite de la conversation un panneau **« 
 
 ![Le panneau « Ce que fait Claude » à droite d'une session Claude Code](docs/apercu.png)
 
-En haut, un petit robot orange animé, dessiné en formes vectorielles :
+En haut, une IA holographique façon HUD : un visage d'androïde en hologramme cyan, entouré d'anneaux
+qui tournent et de coins de viseur, sur fond bleu nuit. La couleur d'accent change avec l'activité :
 
-- il **dort** (yeux fermés, petits « z ») quand Claude ne fait rien ;
-- il **lit avec une loupe** quand Claude lit un fichier ;
-- il **écrit avec un crayon** quand Claude crée ou modifie un fichier ;
-- il **cherche avec des jumelles** quand Claude fait une recherche ;
-- il **saute de joie** quand Claude a terminé ;
-- il **met son casque** (antenne rouge qui clignote, égaliseurs qui dansent) quand le micro l'écoute.
+- **en veille** (bleu sombre, yeux fermés, petits « z ») quand Claude ne fait rien ;
+- **analyse** (cyan) : une ligne de balayage passe sur le visage quand Claude lit ;
+- **écriture** (ambre) : l'anneau intérieur se remplit comme une barre de progression ;
+- **balayage radar** (vert) quand Claude cherche, avec des échos qui s'allument ;
+- **mission accomplie** (or) : sourire et ondes qui s'élargissent quand Claude a terminé ;
+- **écoute** (voyant REC rouge, égaliseur circulaire) quand le micro t'écoute ;
+- **parole** (égaliseur blanc, bouche qui bouge) quand Claude te parle avec l'outil `speak`.
 
 ![Le robot qui se repose, qui écrit, puis qui a terminé](docs/etats.png)
 
@@ -52,8 +54,9 @@ le même dessin y est converti en pixels de couleur, animés quatre fois par sec
 En bas du panneau, deux boutons utilisent un serveur MCP local nommé `voix`
 (outils `listen` et `speak`) :
 
-- **🎤 Parler à Claude** (touche `p` quand le panneau a le focus) : un bip, tu parles,
-  1,5 s de silence et ta phrase transcrite est envoyée à Claude comme si tu l'avais tapée ;
+- **Le micro dessiné en ASCII** (clic dessus, ou touche `p` quand le panneau a le focus) : au repos il est argenté
+  à grille cyan ; pendant l'écoute la grille devient rouge et ondule et trois ondes partent du micro.
+  Un bip, tu parles, 1,5 s de silence et ta phrase transcrite est envoyée à Claude comme si tu l'avais tapée ;
 - **🔇/🔊 Réponses lues** (touche `v`) : quand c'est sur « oui », chaque réponse de Claude
   est lue à voix haute, sans le code ni la mise en forme.
 

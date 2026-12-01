@@ -1,5 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
+import { tailleSvg } from './register'
+
 const PANE = {
   plugin: 'robot-activite',
   component: 'Pane',
@@ -31,7 +33,7 @@ test('une lecture s’affiche en français, le robot lit, et l’outil tourne no
     const ui = await $.ui.mount({ ...PANE, surface })
     const ligne = await ui.find({ type: 'Text', text: /devis/ })
     expect(ligne?.text).toContain('📖 Je lis « devis-ondine.pdf »')
-    expect((await ui.find({ type: 'Text', text: /attentivement/ }))?.text).toBe('Je lis attentivement')
+    expect((await ui.find({ type: 'Text', text: /attentivement/ }))?.text).toBe('Analyse : je lis attentivement')
     await ui.unmount()
   }
 })
@@ -52,12 +54,18 @@ test('le bouton « Parler à Claude » écoute au micro puis envoie ce qui a ét
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ key: 'parler' }))?.text).toContain('Parler à Claude')
+    expect((await ui.find({ key: 'parler' }))?.text).toContain('PARLER À CLAUDE')
     await ui.unmount()
   }
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'parler' })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ key: 'micro' }))?.text).toContain('▗▄▄▄▄▄▖')
+    await ui.unmount()
+  }
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'micro' })
   for (let i = 0; i < 50 && envoyes.length === 0; i++) await ui.find({ key: 'parler' })
   expect(appels).toContain('listen')
   expect(envoyes).toEqual(['Quelle heure est-il ?'])
@@ -79,6 +87,29 @@ test('quand Claude écoute au micro, le robot met son casque', async ($, on) => 
   await $.tool.call({ tool: 'mcp__voix__listen' } as never)
   expect(pendant).toBe("Je t'écoute…")
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /repose/ }))?.text).toContain('Je me repose')
+  expect((await ui.find({ type: 'Text', text: /repose/ }))?.text).toContain('je me repose')
   await ui.unmount()
+})
+
+test('quand Claude parle (speak), le robot montre sa voix puis se rendort', async ($, on) => {
+  let pendant = ''
+  on('clock.now', () => ({ value: 1763380800000 }))
+  on('tool.call', async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    pendant = (await ui.find({ type: 'Text', text: /réponds/ }))?.text ?? ''
+    await ui.unmount()
+    return { result: 'lu' }
+  })
+  await $.tool.call({ tool: 'mcp__voix__speak', text: 'Bonjour Fred' } as never)
+  expect(pendant).toBe('Je te réponds…')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Je parle/ }))?.text).toContain('Bonjour Fred')
+  await ui.unmount()
+})
+
+test('chaque SVG du robot tient dans la limite des surfaces', async () => {
+  for (const h of ['dort', 'lit', 'ecrit', 'cherche', 'joie', 'ecoute', 'parle'] as const) {
+    const n = tailleSvg(h)
+    expect(n < 120000).toBe(true)
+  }
 })
