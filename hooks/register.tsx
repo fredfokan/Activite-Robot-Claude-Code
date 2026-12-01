@@ -951,14 +951,14 @@ export const register: Register = on => {
           <Box flexDirection="row" gap={4} justifyContent="center">
             <Box flexDirection="column" alignItems="center" gap={1}>
               <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
-              <Button key="parler" hotkey="p" variant="primary" label={ecoute ? "● J'ÉCOUTE…" : '🎤 Parler'} onPress={appuiParler} />
+              <Button key="parler" hotkey="p" variant="primary" label={ecoute ? "● J'ÉCOUTE…" : '🎤 MICRO PRÊT'} onPress={appuiParler} />
             </Box>
             <Box flexDirection="column" alignItems="center" gap={1}>
               <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
               <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
             </Box>
           </Box>
-          <Text dimColor size="footnote">Parle après le clic ; 1,5 s de silence et c'est envoyé. Touches p et v.</Text>
+          <Text dimColor size="footnote">Clique un bouton (ou touches p et v) ; 1,5 s de silence et c'est envoyé.</Text>
         </Box>
       </Box>
     )
