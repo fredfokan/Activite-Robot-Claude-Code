@@ -541,15 +541,29 @@ const casesQuarts = (formes: Forme[], vb: number, cols: number, lignes: number):
 // Les mêmes cases en lignes de morceaux [texte, couleur, fond] pour le micro (un Client,
 // qui dessine en Text) : les cases voisines de mêmes couleurs se regroupent.
 const hex = (c: number): string | null => (c === PAR_DEFAUT ? null : `#${c.toString(16).padStart(6, '0')}`)
-function morceaux(mots: Uint32Array, cols: number, lignes: number): Morceau[][] {
+// Bureau : police monospace mais interligne plus haut que les caractères, donc un fond
+// laisse des bandes entre les lignes ; on ne garde que le trait (la plus claire des deux couleurs).
+const clarte = (c: number) => ((c >> 16) & 255) * 0.3 + ((c >> 8) & 255) * 0.59 + (c & 255) * 0.11
+function morceaux(mots: Uint32Array, cols: number, lignes: number, bureau = false): Morceau[][] {
   const sortie: Morceau[][] = []
   for (let row = 0; row < lignes; row++) {
     const ligne: Morceau[] = []
     for (let col = 0; col < cols; col++) {
       const k = (row * cols + col) * 3
-      const car = String.fromCharCode(mots[k]!)
-      const c = mots[k]! === 0x20 ? null : hex(mots[k + 1]!)
-      const fond = hex(mots[k + 2]!)
+      let code = mots[k]!
+      let trait = mots[k + 1]!
+      const arriere = mots[k + 2]!
+      if (bureau && arriere !== PAR_DEFAUT && code !== 0x2588) {
+        // deux couleurs dans la case : le fond plus clair que le trait → on dessine ses quarts à lui
+        if (clarte(arriere) > clarte(trait)) {
+          const i = QUARTS.indexOf(code)
+          code = QUARTS[15 - i]!
+          trait = arriere
+        }
+      }
+      const car = String.fromCharCode(code)
+      const c = code === 0x20 ? null : hex(trait)
+      const fond = bureau ? null : hex(arriere)
       const dernier = ligne[ligne.length - 1]
       if (dernier && dernier[1] === c && dernier[2] === fond) dernier[0] += car
       else ligne.push([car, c, fond])
@@ -572,23 +586,26 @@ function enCache(cle: string, faire: () => string): string {
 const robotCases = (h: Humeur, t: number): string =>
   enCache(`robot:${h}:${t}`, () => casesQuarts(image(h, t, false), 64, COLS, LIGNES))
 // Les images du micro pour le Client : une au repos, toute l'animation pendant l'écoute.
-const cacheMicro = new Map<boolean, Morceau[][][]>()
-function microImages(actif: boolean): Morceau[][][] {
-  const deja = cacheMicro.get(actif)
+// Sur le bureau, sans le carré de fond ni le halo (les deux premières formes).
+const sansFond = (f: Forme[], bureau: boolean) => (bureau ? f.slice(2) : f)
+const cacheMicro = new Map<string, Morceau[][][]>()
+function microImages(actif: boolean, bureau = false): Morceau[][][] {
+  const cle = `${actif}:${bureau}`
+  const deja = cacheMicro.get(cle)
   if (deja) return deja
   const images = Array.from({ length: actif ? NB_IMAGES : 1 }, (_, t) =>
-    morceaux(motsQuarts(microFormes(actif, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES), BOUTON_COLS, BOUTON_LIGNES))
-  cacheMicro.set(actif, images)
+    morceaux(motsQuarts(sansFond(microFormes(actif, t), bureau), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES), BOUTON_COLS, BOUTON_LIGNES, bureau))
+  cacheMicro.set(cle, images)
   return images
 }
 // Les images du haut-parleur pour le Client : fixe, ou toute l'animation pendant qu'il parle.
 const cacheHp = new Map<string, Morceau[][][]>()
-function hautParleurImages(actif: boolean, parle: boolean): Morceau[][][] {
-  const cle = `${actif}:${parle}`
+function hautParleurImages(actif: boolean, parle: boolean, bureau = false): Morceau[][][] {
+  const cle = `${actif}:${parle}:${bureau}`
   const deja = cacheHp.get(cle)
   if (deja) return deja
   const images = Array.from({ length: parle ? NB_IMAGES : 1 }, (_, t) =>
-    morceaux(motsQuarts(hautParleurFormes(actif, parle, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES), BOUTON_COLS, BOUTON_LIGNES))
+    morceaux(motsQuarts(sansFond(hautParleurFormes(actif, parle, t), bureau), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES), BOUTON_COLS, BOUTON_LIGNES, bureau))
   cacheHp.set(cle, images)
   return images
 }
@@ -730,6 +747,8 @@ function pourLOral(texte: string, max = 700): string {
 
 // État du module (repart à zéro à chaque rechargement, ce qui est voulu).
 let image0 = 0
+// surfaces où le micro en Client a échoué (repli sur le Svg et un bouton)
+const clientEnPanne = new Set<string>()
 let finJoie: { cancel: () => void } | undefined
 let enEcoute = false
 // Claude a déjà parlé lui-même (outil speak) pendant ce tour : ne pas relire sa réponse.
@@ -878,6 +897,12 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Si une surface ne sait pas dessiner le micro en Client, on revient au dessin + bouton.
+  on('ui.fault', async ($, e, next) => {
+    if (e.element === 'micro' || e.element === 'hp') clientEnPanne.add(e.surface)
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const etat = await read($, humeur)
     const liste = await read($, actions)
@@ -929,10 +954,14 @@ export const register: Register = on => {
       )
     }
 
-    // Bureau, mobile, éditeur : dessins vectoriels animés + bouton natif dessous. Le micro en
-    // Client (caractères) n'est pas utilisé ici : la police proportionnelle du bureau coupe
-    // les lignes en « … » et laisse des bandes entre elles ; un Svg ne prend pas de clic.
-    const { Box, Text, Svg, Button } = $.ui.resolve(e)
+    // Bureau : micro et haut-parleur cliquables (Client) en police monospace et sans fond,
+    // pour que les lignes ne soient ni coupées ni rayées ; un Svg ne prend aucun clic.
+    // Mobile, éditeur, ou Client en panne : dessins vectoriels + boutons natifs.
+    const table = $.ui.resolve(e)
+    const { Box, Text, Svg, Button } = table
+    const Client = e.surface === 'desktop' && 'Client' in table && !clientEnPanne.has(e.surface) ? table.Client : undefined
+    const microBureau: MicroProps = { images: microImages(ecoute, true), actif: ecoute, mono: true }
+    const hpBureau: MicroProps = { images: hautParleurImages(lue, parle, true), actif: parle, action: 'lire', touche: 'v', mono: true }
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column" alignItems="center">
@@ -949,16 +978,30 @@ export const register: Register = on => {
         </Box>
         <Box flexDirection="column" alignItems="center" gap={1}>
           <Box flexDirection="row" gap={4} justifyContent="center">
-            <Box flexDirection="column" alignItems="center" gap={1}>
-              <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
-              <Button key="parler" hotkey="p" variant="primary" label={ecoute ? "● J'ÉCOUTE…" : '🎤 Parler'} onPress={appuiParler} />
-            </Box>
-            <Box flexDirection="column" alignItems="center" gap={1}>
-              <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
-              <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
-            </Box>
+            {Client ? (
+              <Box flexDirection="column" alignItems="center" gap={1}>
+                <Client key="micro" module="./micro.tsx" props={microBureau} width={BOUTON_COLS} height={BOUTON_LIGNES} />
+                <Text color={ecoute ? ACCENTS.ecoute : CYAN} bold>{ecoute ? "● J'ÉCOUTE…" : '🎤 MICRO PRÊT'}</Text>
+              </Box>
+            ) : (
+              <Box flexDirection="column" alignItems="center" gap={1}>
+                <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
+                <Button key="parler" hotkey="p" variant="primary" label={ecoute ? "● J'ÉCOUTE…" : '🎤 Parler'} onPress={appuiParler} />
+              </Box>
+            )}
+            {Client ? (
+              <Box flexDirection="column" alignItems="center" gap={1}>
+                <Client key="hp" module="./micro.tsx" props={hpBureau} width={BOUTON_COLS} height={BOUTON_LIGNES} />
+                <Text color={couleurHp} dimColor={!lue} bold={lue}>{legendeHp}</Text>
+              </Box>
+            ) : (
+              <Box flexDirection="column" alignItems="center" gap={1}>
+                <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
+                <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
+              </Box>
+            )}
           </Box>
-          <Text dimColor size="footnote">Parle après le clic ; 1,5 s de silence et c'est envoyé. Touches p et v.</Text>
+          <Text dimColor size="footnote">Clique le micro et parle ; 1,5 s de silence et c'est envoyé. Clique le haut-parleur pour la voix.</Text>
         </Box>
       </Box>
     )
