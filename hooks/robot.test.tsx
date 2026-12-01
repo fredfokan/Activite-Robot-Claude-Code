@@ -61,6 +61,7 @@ test('le bouton « Parler à Claude » écoute au micro puis envoie ce qui a ét
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ key: 'micro' }))?.text).toContain('▗▄▄▄▄▄▖')
+    expect((await ui.find({ key: 'haut-parleur' }))?.text).toContain('▐███')
     await ui.unmount()
   }
 
@@ -112,4 +113,16 @@ test('chaque SVG du robot tient dans la limite des surfaces', async () => {
     const n = tailleSvg(h)
     expect(n < 120000).toBe(true)
   }
+})
+
+test('le haut-parleur active et coupe la lecture des réponses', async ($, on) => {
+  on('clock.now', () => ({ value: 1763380800000 }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ key: 'lire' }))?.text).toContain('NON')
+  expect((await ui.find({ key: 'haut-parleur' }))?.text).toContain('╳')
+  await ui.press({ key: 'haut-parleur' })
+  for (let i = 0; i < 20; i++) if ((await ui.find({ key: 'lire' }))?.text?.includes('OUI')) break
+  expect((await ui.find({ key: 'lire' }))?.text).toContain('OUI')
+  expect((await ui.find({ key: 'haut-parleur' }))?.text).toContain('╮')
+  await ui.unmount()
 })

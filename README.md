@@ -57,7 +57,8 @@ En bas du panneau, deux boutons utilisent un serveur MCP local nommé `voix`
 - **Le micro dessiné en ASCII** (clic dessus, ou touche `p` quand le panneau a le focus) : au repos il est argenté
   à grille cyan ; pendant l'écoute la grille devient rouge et ondule et trois ondes partent du micro.
   Un bip, tu parles, 1,5 s de silence et ta phrase transcrite est envoyée à Claude comme si tu l'avais tapée ;
-- **🔇/🔊 Réponses lues** (touche `v`) : quand c'est sur « oui », chaque réponse de Claude
+- **Le haut-parleur dessiné en ASCII**, à côté du micro (clic dessus, ou touche `v`) : ondes cyan quand la lecture
+  est active (elles partent du haut-parleur quand Claude parle), croix rouge quand elle est coupée ; : quand c'est sur « oui », chaque réponse de Claude
   est lue à voix haute, sans le code ni la mise en forme.
 
 Le robot montre aussi qu'il écoute quand c'est Claude lui-même qui appelle l'outil `listen`.

@@ -4,7 +4,7 @@
 // Seuls les boutons voix agissent, et seulement quand on appuie dessus : écouter au
 // micro puis envoyer la phrase, ou lire les réponses à voix haute (MCP « voix »).
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { ElementConstructor, EngineInterface, Register, TextProps } from 'claude-code'
 
 import type { Action, Humeur } from '../types'
 
@@ -462,7 +462,72 @@ function micro(actif: boolean, p: number): Morceau[][] {
     [{ t: '      ' }, pied('╰────┬────╯'), { t: '      ' }],
     [{ t: '           ' }, pied('│'), { t: '           ' }],
     [{ t: '      ' }, pied('╺━━━━┻━━━━╸'), { t: '      ' }],
+  ].map(l => rogner(l, 2))
+}
+
+// Retire n colonnes de chaque côté d'une ligne (les deux dessins tiennent côte à côte).
+function rogner(ligne: Morceau[], n: number): Morceau[] {
+  const sortie = ligne.map(m => ({ ...m }))
+  let reste = n
+  while (reste > 0 && sortie.length > 0) {
+    const m = sortie[0]!
+    const k = Math.min(reste, m.t.length)
+    m.t = m.t.slice(k)
+    reste -= k
+    if (m.t === '') sortie.shift()
+  }
+  reste = n
+  while (reste > 0 && sortie.length > 0) {
+    const m = sortie[sortie.length - 1]!
+    const k = Math.min(reste, m.t.length)
+    m.t = m.t.slice(0, m.t.length - k)
+    reste -= k
+    if (m.t === '') sortie.pop()
+  }
+  return sortie
+}
+
+// Le haut-parleur en ASCII, même taille que le micro : « Réponses lues ».
+// Activé : ondes cyan (qui partent l'une après l'autre quand Claude parle) ; coupé : croix rouge.
+function hautParleur(actif: boolean, parle: boolean, p: number): Morceau[][] {
+  const caisse = (t: string): Morceau => ({ t, c: actif ? ARGENT : ACIER })
+  const cone = (t: string): Morceau => ({ t, c: actif ? CYAN : ACIER, pale: !actif })
+  const vide = (n: number): Morceau => ({ t: ' '.repeat(n) })
+  // ondes : k = 0 (proche, lignes 3–5), 1 (lignes 2–6), 2 (lignes 1–7)
+  const onde = (k: number, ligne: number): Morceau => {
+    const haut = 3 - k
+    const bas = 5 + k
+    if (ligne < haut || ligne > bas) return vide(1)
+    const t = ligne === haut ? '╮' : ligne === bas ? '╯' : '│'
+    if (!parle) return { t, c: CYAN, gras: k === 0 }
+    const vague = (((p - k) % 3) + 3) % 3
+    return vague === 0 ? { t, c: BLANC, gras: true } : vague === 1 ? { t, c: CYAN } : { t, c: '#1D5D78' }
+  }
+  const croix = (ligne: number): Morceau[] => {
+    const t = ligne === 3 ? '╲ ╱' : ligne === 4 ? ' ╳ ' : ligne === 5 ? '╱ ╲' : '   '
+    return [vide(1), { t, c: '#FF4D6D' }, vide(2)]
+  }
+  const droite = (ligne: number): Morceau[] =>
+    actif ? [vide(1), onde(0, ligne), vide(1), onde(1, ligne), vide(1), onde(2, ligne)] : croix(ligne)
+  // le cône : colonnes 7 à 10 (la caisse, colonnes 2 à 5, sur les lignes 3 à 5)
+  const formes: [string, string, string][] = [
+    ['      ', '', '   ▗█'],
+    ['      ', '', '  ▗██'],
+    ['      ', '', ' ▗▟██'],
+    ['  ', '▐███', '▟▓▓██'],
+    ['  ', '▐███', '▓▓▓██'],
+    ['  ', '▐███', '▜▓▓██'],
+    ['      ', '', ' ▝▜██'],
+    ['      ', '', '  ▝██'],
+    ['      ', '', '   ▝█'],
   ]
+  return formes.map(([marge, c1, c2], ligne) => {
+    const m: Morceau[] = [vide(marge.length)]
+    if (c1) m.push(caisse(c1))
+    m.push(...[...c2].map((ch, i): Morceau => (ch === ' ' ? vide(1) : i === 4 || ch === '▓' ? cone(ch) : caisse(ch))))
+    m.push(...droite(ligne), vide(2))
+    return m
+  })
 }
 
 // ───────────────────────── Les actions, en français simple ─────────────────────────
@@ -657,9 +722,21 @@ async function lireAVoixHaute($: EngineInterface): Promise<void> {
 }
 
 
+// Un dessin ASCII en Text colorés, une ligne par Text, séparées par des retours à la ligne.
+function dessinTexte(T: ElementConstructor<TextProps>, dessin: Morceau[][], mono: boolean) {
+  return dessin.map((ligne, i) => (
+    <T mono={mono || undefined}>
+      {ligne.map(m => (
+        <T mono={mono || undefined} color={m.c} bold={m.gras} dimColor={m.pale}>{m.t}</T>
+      ))}
+      {i < dessin.length - 1 ? '\n' : ''}
+    </T>
+  ))
+}
+
 // exposé pour les tests : la taille du SVG de chaque humeur
 export const tailleSvg = (h: Humeur): number => robotSvg(h).length
-export const pourApercu = { robotSvg, robotCases, image, micro, COLS, LIGNES }
+export const pourApercu = { robotSvg, robotCases, image, micro, hautParleur, COLS, LIGNES }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -675,7 +752,7 @@ export const register: Register = on => {
       const etat = await read($, humeur)
       await $.ui.blit({ requestId: PANE, key: 'robot', cells: robotCases(etat, image0) })
       // le micro ondule pendant l'écoute (un rendu du panneau toutes les 250 ms, seulement là)
-      if (etat === 'ecoute') await update($, microImage, n => (n + 1) % 12)
+      if (etat === 'ecoute' || etat === 'parle') await update($, microImage, n => (n + 1) % 12)
     })
 
     return next(e)
@@ -742,7 +819,9 @@ export const register: Register = on => {
     const appuiLire = () => void update($, voixLue, x => !x)
     const recentes = liste.slice(-place).reverse()
     const dessin = micro(ecoute, p)
-    const legendeMicro = ecoute ? "● J'ÉCOUTE… PARLE MAINTENANT" : '◉ PARLER À CLAUDE'
+    const dessinHp = hautParleur(lue, etat === 'parle', p)
+    const legendeMicro = ecoute ? "● J'ÉCOUTE…" : '◉ PARLER À CLAUDE'
+    const legendeHp = lue ? '🔊 VOIX : OUI' : '🔇 VOIX : NON'
     const altRobot = `Le robot : ${LEGENDES[etat]}`
 
     if (e.surface === 'terminal') {
@@ -763,20 +842,20 @@ export const register: Register = on => {
           </Box>
           <Box flexDirection="column" alignItems="center">
             <T color={CYAN} dimColor>{'─'.repeat(40)}</T>
-            <B key="micro" plain label="Parler à Claude (micro)" onPress={appuiParler}>
-              <T>
-                {dessin.map((ligne, i) => (
-                  <T>
-                    {ligne.map(m => (
-                      <T color={m.c} bold={m.gras} dimColor={m.pale}>{m.t}</T>
-                    ))}
-                    {i < dessin.length - 1 ? '\n' : ''}
-                  </T>
-                ))}
-              </T>
-            </B>
-            <B key="parler" hotkey="p" plain label={legendeMicro} onPress={appuiParler} />
-            <B key="lire" hotkey="v" plain dimColor={!lue} label={lue ? '🔊 Réponses lues : oui' : '🔇 Réponses lues : non'} onPress={appuiLire} />
+            <Box flexDirection="row" gap={2}>
+              <Box flexDirection="column" alignItems="center">
+                <B key="micro" plain label="Parler à Claude (micro)" onPress={appuiParler}>
+                  <T>{dessinTexte(T, dessin, false)}</T>
+                </B>
+                <B key="parler" hotkey="p" plain label={legendeMicro} onPress={appuiParler} />
+              </Box>
+              <Box flexDirection="column" alignItems="center">
+                <B key="haut-parleur" plain label="Réponses lues (haut-parleur)" onPress={appuiLire}>
+                  <T>{dessinTexte(T, dessinHp, false)}</T>
+                </B>
+                <B key="lire" hotkey="v" plain dimColor={!lue} label={legendeHp} onPress={appuiLire} />
+              </Box>
+            </Box>
           </Box>
         </Box>
       )
@@ -798,20 +877,20 @@ export const register: Register = on => {
           ))}
         </Box>
         <Box flexDirection="column" alignItems="center" gap={1}>
-          <Button key="micro" label="Parler à Claude (micro)" onPress={appuiParler}>
-            <Text mono>
-              {dessin.map((ligne, i) => (
-                <Text mono>
-                  {ligne.map(m => (
-                    <Text mono color={m.c} bold={m.gras} dimColor={m.pale}>{m.t}</Text>
-                  ))}
-                  {i < dessin.length - 1 ? '\n' : ''}
-                </Text>
-              ))}
-            </Text>
-          </Button>
-          <Button key="parler" hotkey="p" variant="primary" label={legendeMicro} onPress={appuiParler} />
-          <Button key="lire" hotkey="v" variant="secondary" label={lue ? '🔊 Réponses lues : oui' : '🔇 Réponses lues : non'} onPress={appuiLire} />
+          <Box flexDirection="row" gap={2}>
+            <Box flexDirection="column" alignItems="center" gap={1}>
+              <Button key="micro" label="Parler à Claude (micro)" onPress={appuiParler}>
+                <Text mono>{dessinTexte(Text, dessin, true)}</Text>
+              </Button>
+              <Button key="parler" hotkey="p" variant="primary" label={legendeMicro} onPress={appuiParler} />
+            </Box>
+            <Box flexDirection="column" alignItems="center" gap={1}>
+              <Button key="haut-parleur" label="Réponses lues (haut-parleur)" onPress={appuiLire}>
+                <Text mono>{dessinTexte(Text, dessinHp, true)}</Text>
+              </Button>
+              <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
+            </Box>
+          </Box>
           <Text dimColor>Appuie, parle après le bip ; 1,5 s de silence et c'est envoyé.</Text>
         </Box>
       </Box>
