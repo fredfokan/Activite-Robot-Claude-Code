@@ -7,6 +7,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Action, Humeur } from '../types'
+import type { MicroProps, Morceau } from './micro'
 
 const PANE = 'robot-activite'
 const TITRE = 'Ce que fait Claude'
@@ -515,7 +516,7 @@ function caseQuarts(q: ([number, number, number] | undefined)[]): [number, numbe
   return [QUARTS[masque]!, couleur(avant), couleur(arriere)]
 }
 
-function casesQuarts(formes: Forme[], vb: number, cols: number, lignes: number): string {
+function motsQuarts(formes: Forme[], vb: number, cols: number, lignes: number): Uint32Array {
   const peintes = formes.map(preparer)
   const w = vb / (cols * 2)
   const h = vb / (lignes * 2)
@@ -531,7 +532,31 @@ function casesQuarts(formes: Forme[], vb: number, cols: number, lignes: number):
       mots.set(caseQuarts(q), (row * cols + col) * 3)
     }
   }
-  return (new Uint8Array(mots.buffer) as Uint8Array & { toBase64: () => string }).toBase64()
+  return mots
+}
+
+const casesQuarts = (formes: Forme[], vb: number, cols: number, lignes: number): string =>
+  (new Uint8Array(motsQuarts(formes, vb, cols, lignes).buffer) as Uint8Array & { toBase64: () => string }).toBase64()
+
+// Les mêmes cases en lignes de morceaux [texte, couleur, fond] pour le micro (un Client,
+// qui dessine en Text) : les cases voisines de mêmes couleurs se regroupent.
+const hex = (c: number): string | null => (c === PAR_DEFAUT ? null : `#${c.toString(16).padStart(6, '0')}`)
+function morceaux(mots: Uint32Array, cols: number, lignes: number): Morceau[][] {
+  const sortie: Morceau[][] = []
+  for (let row = 0; row < lignes; row++) {
+    const ligne: Morceau[] = []
+    for (let col = 0; col < cols; col++) {
+      const k = (row * cols + col) * 3
+      const car = String.fromCharCode(mots[k]!)
+      const c = mots[k]! === 0x20 ? null : hex(mots[k + 1]!)
+      const fond = hex(mots[k + 2]!)
+      const dernier = ligne[ligne.length - 1]
+      if (dernier && dernier[1] === c && dernier[2] === fond) dernier[0] += car
+      else ligne.push([car, c, fond])
+    }
+    sortie.push(ligne)
+  }
+  return sortie
 }
 
 const cacheCases = new Map<string, string>()
@@ -546,8 +571,16 @@ function enCache(cle: string, faire: () => string): string {
 // Le terminal reçoit le robot sans halos : ils y brouillent les traits au lieu de les faire briller.
 const robotCases = (h: Humeur, t: number): string =>
   enCache(`robot:${h}:${t}`, () => casesQuarts(image(h, t, false), 64, COLS, LIGNES))
-const microCases = (actif: boolean, t: number): string =>
-  enCache(`micro:${actif}:${actif ? t : 0}`, () => casesQuarts(microFormes(actif, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES))
+// Les images du micro pour le Client : une au repos, toute l'animation pendant l'écoute.
+const cacheMicro = new Map<boolean, Morceau[][][]>()
+function microImages(actif: boolean): Morceau[][][] {
+  const deja = cacheMicro.get(actif)
+  if (deja) return deja
+  const images = Array.from({ length: actif ? NB_IMAGES : 1 }, (_, t) =>
+    morceaux(motsQuarts(microFormes(actif, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES), BOUTON_COLS, BOUTON_LIGNES))
+  cacheMicro.set(actif, images)
+  return images
+}
 const hautParleurCases = (actif: boolean, parle: boolean, t: number): string =>
   enCache(`hp:${actif}:${parle}:${parle ? t : 0}`, () =>
     casesQuarts(hautParleurFormes(actif, parle, t), VB_BOUTON, BOUTON_COLS, BOUTON_LIGNES))
@@ -686,6 +719,8 @@ function pourLOral(texte: string, max = 700): string {
 
 // État du module (repart à zéro à chaque rechargement, ce qui est voulu).
 let image0 = 0
+// surfaces où le micro en Client a échoué (repli sur le Svg et un bouton)
+const clientEnPanne = new Set<string>()
 let finJoie: { cancel: () => void } | undefined
 let enEcoute = false
 // Claude a déjà parlé lui-même (outil speak) pendant ce tour : ne pas relire sa réponse.
@@ -748,7 +783,7 @@ async function lireAVoixHaute($: EngineInterface): Promise<void> {
 
 // exposé pour les tests : la taille du SVG de chaque humeur
 export const tailleSvg = (h: Humeur): number => robotSvg(h).length
-export const pourApercu = { robotSvg, robotCases, microSvg, microCases, hautParleurSvg, hautParleurCases, image }
+export const pourApercu = { robotSvg, robotCases, microSvg, microImages, hautParleurSvg, hautParleurCases, image }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -763,9 +798,7 @@ export const register: Register = on => {
       image0 = (image0 + 1) % NB_IMAGES
       const etat = await read($, humeur)
       await $.ui.blit({ requestId: PANE, key: 'robot', cells: robotCases(etat, image0) })
-      // le micro ondule pendant l'écoute (un rendu du panneau toutes les 250 ms, seulement là)
-      // le micro et le haut-parleur ne bougent que pendant l'écoute ou la voix
-      if (etat === 'ecoute') await $.ui.blit({ requestId: PANE, key: 'dessin-micro', cells: microCases(true, image0) })
+      // le haut-parleur ne bouge que pendant la voix (le micro s'anime lui-même)
       if (etat === 'parle' && (await read($, voixLue)))
         await $.ui.blit({ requestId: PANE, key: 'dessin-hp', cells: hautParleurCases(true, true, image0) })
     })
@@ -827,6 +860,19 @@ export const register: Register = on => {
     return fini
   })
 
+  // Le micro (Client) a été cliqué, ou la barre espace pressée pendant qu'il a le clavier.
+  on('ui.message', async ($, e, next) => {
+    const d = e.data as { action?: string } | null
+    if (e.element === 'micro' && d && typeof d === 'object' && d.action === 'parler') void parler($)
+    return next(e)
+  })
+
+  // Si une surface ne sait pas dessiner le micro en Client, on revient au dessin + bouton.
+  on('ui.fault', async ($, e, next) => {
+    if (e.element === 'micro') clientEnPanne.add(e.surface)
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const etat = await read($, humeur)
     const liste = await read($, actions)
@@ -837,13 +883,14 @@ export const register: Register = on => {
     const appuiParler = () => void parler($)
     const appuiLire = () => void update($, voixLue, x => !x)
     const recentes = liste.slice(-place).reverse()
-    const legendeMicro = ecoute ? "● J'ÉCOUTE…" : '◉ PARLER À CLAUDE'
+    const legendeMicro = ecoute ? "● J'ÉCOUTE…" : 'clic ou espace : parler'
+    const microProps: MicroProps = { images: microImages(ecoute), actif: ecoute }
     const legendeHp = lue ? '🔊 VOIX : OUI' : '🔇 VOIX : NON'
     const altRobot = `Le robot : ${LEGENDES[etat]}`
     const accent = ACCENTS[etat] === VEILLE ? CYAN : ACCENTS[etat]
 
     if (e.surface === 'terminal') {
-      const { Box, Text: T, Raster, Button: B } = $.ui.resolve(e)
+      const { Box, Text: T, Raster, Button: B, Client } = $.ui.resolve(e)
       return (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="column" alignItems="center">
@@ -862,8 +909,8 @@ export const register: Register = on => {
             <T color={CYAN} dimColor>{'─'.repeat(40)}</T>
             <Box flexDirection="row" gap={3}>
               <Box flexDirection="column" alignItems="center">
-                <Raster key="dessin-micro" columns={BOUTON_COLS} rows={BOUTON_LIGNES} cells={microCases(ecoute, image0)} />
-                <B key="parler" hotkey="p" plain label={legendeMicro} onPress={appuiParler} />
+                <Client key="micro" module="./micro.tsx" props={microProps} width={BOUTON_COLS} height={BOUTON_LIGNES} />
+                <T color={ecoute ? ACCENTS.ecoute : CYAN} bold={ecoute}>{legendeMicro}</T>
               </Box>
               <Box flexDirection="column" alignItems="center">
                 <Raster key="dessin-hp" columns={BOUTON_COLS} rows={BOUTON_LIGNES} cells={hautParleurCases(lue, parle, image0)} />
@@ -875,7 +922,9 @@ export const register: Register = on => {
       )
     }
 
-    const { Box, Text, Svg, Button } = $.ui.resolve(e)
+    const table = $.ui.resolve(e)
+    const { Box, Text, Svg, Button } = table
+    const Client = e.surface === 'desktop' && 'Client' in table && !clientEnPanne.has(e.surface) ? table.Client : undefined
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column" alignItems="center">
@@ -893,15 +942,24 @@ export const register: Register = on => {
         <Box flexDirection="column" alignItems="center" gap={1}>
           <Box flexDirection="row" gap={4} justifyContent="center">
             <Box flexDirection="column" alignItems="center" gap={1}>
-              <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
-              <Button key="parler" hotkey="p" variant="primary" label={legendeMicro} onPress={appuiParler} />
+              {!Client ? (
+                <Box flexDirection="column" alignItems="center" gap={1}>
+                  <Svg source={microSvg(ecoute)} alt={ecoute ? 'Micro : écoute en cours' : 'Micro : prêt'} width={112} height={112} isInteractive />
+                  <Button key="parler" hotkey="p" variant="primary" label={legendeMicro} onPress={appuiParler} />
+                </Box>
+              ) : (
+                <Box flexDirection="column" alignItems="center" gap={1}>
+                  <Client key="micro" module="./micro.tsx" props={microProps} width={BOUTON_COLS} height={BOUTON_LIGNES} />
+                  <Text color={ecoute ? ACCENTS.ecoute : CYAN} bold>{legendeMicro}</Text>
+                </Box>
+              )}
             </Box>
             <Box flexDirection="column" alignItems="center" gap={1}>
               <Svg source={hautParleurSvg(lue, parle)} alt={lue ? 'Haut-parleur : réponses lues' : 'Haut-parleur : coupé'} width={112} height={112} isInteractive />
               <Button key="lire" hotkey="v" variant="secondary" label={legendeHp} onPress={appuiLire} />
             </Box>
           </Box>
-          <Text dimColor>Appuie, parle après le bip ; 1,5 s de silence et c'est envoyé.</Text>
+          <Text dimColor>Clique le micro et parle ; 1,5 s de silence et c'est envoyé. Espace : reparler.</Text>
         </Box>
       </Box>
     )

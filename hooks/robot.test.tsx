@@ -52,29 +52,37 @@ test('le bouton « Parler à Claude » écoute au micro puis envoie ce qui a ét
     return { text: e.text }
   })
 
-  for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ key: 'parler' }))?.text).toContain('PARLER À CLAUDE')
-    await ui.unmount()
-  }
-
-  // le micro et le haut-parleur sont dessinés : Raster dans le terminal, Svg ailleurs
+  // le micro est un Client (terminal et bureau) ; le haut-parleur reste dessiné à part
   const t = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await t.find({ type: 'Raster', key: 'dessin-micro' })).toBeTruthy()
+  expect((await t.find({ type: 'Client' }))?.props.key).toBe('micro')
   expect(await t.find({ type: 'Raster', key: 'dessin-hp' })).toBeTruthy()
+  expect((await t.find({ type: 'Text', text: /espace : parler/ }))?.text).toContain('clic ou espace')
   await t.unmount()
   const d = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const svgs = await d.findAll({ type: 'Svg' })
-  expect(svgs.length).toBe(3) // le robot, le micro, le haut-parleur
+  expect((await d.find({ type: 'Client' }))?.props.key).toBe('micro')
+  expect((await d.findAll({ type: 'Svg' })).length).toBe(2) // le robot, le haut-parleur
   await d.unmount()
+  // pas de Client sur mobile : le micro y reste un dessin et un bouton
+  const m = await $.ui.mount({ ...PANE, surface: 'mobile' })
+  expect(await m.find({ key: 'parler' })).toBeTruthy()
+  await m.unmount()
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'parler' })
-  for (let i = 0; i < 50 && envoyes.length === 0; i++) await ui.find({ key: 'parler' })
-  expect(appels).toContain('listen')
-  expect(envoyes).toEqual(['Quelle heure est-il ?'])
-  expect((await ui.find({ type: 'Text', text: /Tu as dit/ }))?.text).toContain('Quelle heure est-il ?')
-  await ui.unmount()
+  for (const surface of ['terminal', 'desktop'] as const) {
+    envoyes.length = 0
+    appels.length = 0
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // un clic sur le dessin du micro
+    await ui.pointer({ type: 'down', x: 8, y: 4, button: 'left', in: 'micro' })
+    for (let i = 0; i < 50 && envoyes.length === 0; i++) await ui.find({ type: 'Client' })
+    expect(appels).toContain('listen')
+    expect(envoyes).toEqual(['Quelle heure est-il ?'])
+    expect((await ui.find({ type: 'Text', text: /Tu as dit/ }))?.text).toContain('Quelle heure est-il ?')
+    // puis la barre espace relance l'écoute
+    await ui.key({ key: ' ', in: 'micro' })
+    for (let i = 0; i < 50 && envoyes.length < 2; i++) await ui.find({ type: 'Client' })
+    expect(envoyes.length).toBe(2)
+    await ui.unmount()
+  }
 })
 
 test('quand Claude écoute au micro, le robot met son casque', async ($, on) => {
@@ -126,4 +134,10 @@ test('le haut-parleur active et coupe la lecture des réponses', async ($, on) =
   for (let i = 0; i < 20; i++) if ((await ui.find({ key: 'lire' }))?.text?.includes('OUI')) break
   expect((await ui.find({ key: 'lire' }))?.text).toContain('OUI')
   await ui.unmount()
+})
+
+test('les images du micro tiennent dans les props d’un Client', async () => {
+  const n = JSON.stringify(pourApercu.microImages(true)).length
+  console.log('TAILLE micro', n)
+  expect(n < 90000).toBe(true)
 })

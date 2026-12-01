@@ -54,10 +54,11 @@ le même dessin y est converti en pixels de couleur, animés quatre fois par sec
 En bas du panneau, deux boutons utilisent un serveur MCP local nommé `voix`
 (outils `listen` et `speak`) :
 
-- **Le micro de studio** dessiné comme le robot (SVG animé sur le bureau, pixels en quarts de bloc dans le terminal),
-  avec son bouton « PARLER À CLAUDE » dessous (clic, ou touche `p` quand le panneau a le focus) : au repos il est argenté
-  à grille cyan ; pendant l'écoute la grille devient rouge et ondule et trois ondes partent du micro.
-  Un bip, tu parles, 1,5 s de silence et ta phrase transcrite est envoyée à Claude comme si tu l'avais tapée ;
+- **Le micro de studio**, dessiné en pixels (quarts de bloc), est lui-même le bouton : **un clic sur le micro** lance l'écoute,
+  puis **la barre espace** la relance (le micro garde le clavier jusqu'à Échap ou un clic ailleurs, par exemple dans la zone de saisie).
+  Au repos il est argenté à grille cyan ; pendant l'écoute il passe au violet et ondule. Un bip, tu parles, 1,5 s de silence
+  et ta phrase transcrite est envoyée à Claude comme si tu l'avais tapée ; le micro se coupe tout seul.
+  (Sur mobile et dans VS Code, qui n'ont pas ce composant, le micro reste un dessin avec un bouton « Parler » dessous.)
 - **Le haut-parleur**, dessiné de même à côté du micro, avec son bouton « VOIX » (clic, ou touche `v`) : ondes cyan quand la lecture
   est active (elles partent du haut-parleur quand Claude parle), croix rouge quand elle est coupée. Activée, chaque réponse de Claude
   est lue à voix haute, sans le code ni la mise en forme.
