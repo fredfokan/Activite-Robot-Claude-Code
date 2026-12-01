@@ -7,8 +7,7 @@ import type { ClientModule } from 'claude-code'
 // [texte, couleur du trait, couleur du fond] ; null = couleur par défaut de la surface
 export type Morceau = [string, string | null, string | null]
 // action : 'parler' (micro) ou 'lire' (haut-parleur) ; touche : raccourci en plus d'espace/Entrée
-// mono : police monospace du bureau (le terminal l'est toujours)
-export type MicroProps = { images: Morceau[][][]; actif: boolean; action?: string; touche?: string; mono?: boolean }
+export type MicroProps = { images: Morceau[][][]; actif: boolean; action?: string; touche?: string }
 type Etat = { i: number }
 
 // les dernières props de chaque instance, pour la minuterie (qui survit aux redessins)
@@ -39,9 +38,9 @@ const Micro: ClientModule<MicroProps, Etat> = (props, surface) => {
   return (
     <Box flexDirection="column">
       {image.map(ligne => (
-        <Text wrap="truncate-end" mono={props.mono}>
+        <Text wrap="truncate-end">
           {ligne.map(([texte, c, fond]) => (
-            <Text color={c ?? undefined} backgroundColor={fond ?? undefined} mono={props.mono}>
+            <Text color={c ?? undefined} backgroundColor={fond ?? undefined}>
               {texte}
             </Text>
           ))}
