@@ -679,6 +679,8 @@ function pourLOral(texte: string, max = 700): string {
 let image0 = 0
 let finJoie: { cancel: () => void } | undefined
 let enEcoute = false
+// Claude a déjà parlé lui-même (outil speak) pendant ce tour : ne pas relire sa réponse.
+let aParleCeTour = false
 
 let compteur = 0
 async function noter($: EngineInterface, icone: string, texte: string): Promise<void> {
@@ -781,7 +783,10 @@ export const register: Register = on => {
     const voix = outilVoix(e.tool)
     if (voix !== 'listen' && voix !== 'speak') return next(e)
     // Claude écoute ou parle lui-même : le robot le montre jusqu'à la fin de l'appel.
-    if (voix === 'speak') await update($, humeur, () => 'parle' as Humeur).catch(() => undefined)
+    if (voix === 'speak') {
+      if (!(e as { agentId?: string }).agentId) aParleCeTour = true
+      await update($, humeur, () => 'parle' as Humeur).catch(() => undefined)
+    }
     try {
       return await next(e)
     } finally {
@@ -801,10 +806,11 @@ export const register: Register = on => {
           )
           finJoie?.cancel()
           finJoie = $.clock.after(6000, () => void update($, humeur, x => (x === 'joie' ? 'dort' : x)))
-          if (await read($, voixLue)) void lireAVoixHaute($).catch(() => undefined)
+          if (!aParleCeTour && (await read($, voixLue))) void lireAVoixHaute($).catch(() => undefined)
         } else {
           await update($, humeur, () => 'dort' as Humeur)
         }
+        aParleCeTour = false
       }
     } catch {
       // idem : observer seulement
