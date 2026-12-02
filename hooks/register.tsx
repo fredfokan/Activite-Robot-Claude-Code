@@ -9,17 +9,17 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Action, Humeur } from '../types'
 import type { MicroProps, Morceau } from './micro'
 
-const PANE = 'robot-activite'
+const PANE = 'activite-et-voix'
 const TITRE = 'Ce que fait Claude'
 
-const humeur = atom({ plugin: 'robot-activite', key: 'humeur' } as const, 'dort' as Humeur, {
+const humeur = atom({ plugin: 'activite-et-voix', key: 'humeur' } as const, 'dort' as Humeur, {
   shape: 'humeur-1',
 })
-const actions = atom({ plugin: 'robot-activite', key: 'actions' } as const, [] as Action[], {
+const actions = atom({ plugin: 'activite-et-voix', key: 'actions' } as const, [] as Action[], {
   shape: 'actions-1',
 })
 // Lire les réponses de Claude à voix haute (MCP voix, outil speak).
-const voixLue = atom({ plugin: 'robot-activite', key: 'voixLue' } as const, false, { shape: 'voixLue-1' })
+const voixLue = atom({ plugin: 'activite-et-voix', key: 'voixLue' } as const, false, { shape: 'voixLue-1' })
 
 // Le serveur MCP de voix locale (~/mcp/voix) : listen, speak.
 const SERVEUR_VOIX = 'voix'

@@ -1,4 +1,4 @@
-# Ce que fait Claude — robot-activite
+# Claude activité et voix
 
 Mod pour Claude Code. Il ajoute à droite de la conversation un panneau **« Ce que fait Claude »** qui contient :
 
@@ -25,8 +25,8 @@ Mod pour Claude Code. Il ajoute à droite de la conversation un panneau **« Ce 
 
 | Où | Comment |
 |---|---|
-| Session Claude Code (terminal) | `/plugin install robot-activite --marketplace fredfokan/Claude-activite-et-voix`, répondre `y` pour ajouter le catalogue, puis Entrée pour la portée « utilisateur » |
-| Shell | `claude plugin install robot-activite --marketplace fredfokan/Claude-activite-et-voix` |
+| Session Claude Code (terminal) | `/plugin install activite-et-voix --marketplace fredfokan/Claude-activite-et-voix`, répondre `y` pour ajouter le catalogue, puis Entrée pour la portée « utilisateur » |
+| Shell | `claude plugin install activite-et-voix --marketplace fredfokan/Claude-activite-et-voix` |
 | Claude Desktop | **+** à côté de la zone de saisie → **Plugins** → **Add marketplace** avec `fredfokan/Claude-activite-et-voix` → **Add plugin** |
 
 La partie voix demande en plus un serveur MCP `voix` : voir [Prérequis : le serveur MCP `voix`](#prérequis--le-serveur-mcp-voix).
@@ -167,11 +167,19 @@ et ne supprime rien. Il n'agit que sur appui du micro ou du haut-parleur, et uni
 ## Mise à jour
 
 ```
-claude plugin marketplace update activite-robot-claude-code
-claude plugin update robot-activite@activite-robot-claude-code
+claude plugin marketplace update activite-et-voix
+claude plugin update activite-et-voix@activite-et-voix
 ```
 
 Puis redémarrer Claude Code.
+
+Les installations antérieures à la v0.4.0 (plugin `robot-activite`, catalogue `activite-robot-claude-code`) ne se mettent pas à jour : les désinstaller, puis réinstaller.
+
+```
+claude plugin uninstall robot-activite@activite-robot-claude-code
+claude plugin marketplace remove activite-robot-claude-code
+claude plugin install activite-et-voix --marketplace fredfokan/Claude-activite-et-voix
+```
 
 ## Développement
 

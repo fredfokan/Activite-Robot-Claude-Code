@@ -3,7 +3,7 @@ export type Action = { id: string; icone: string; texte: string; heure: string }
 
 declare module 'claude-code' {
   interface PluginState {
-    'robot-activite': {
+    'activite-et-voix': {
       humeur: Shaped<Humeur>
       actions: Shaped<Action[]>
       voixLue: Shaped<boolean>

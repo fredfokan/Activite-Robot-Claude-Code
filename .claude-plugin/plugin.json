@@ -1,6 +1,6 @@
 {
-  "name": "robot-activite",
-  "version": "0.3.10",
+  "name": "activite-et-voix",
+  "version": "0.4.0",
   "description": "Panneau « Ce que fait Claude » : une IA holographique animée façon HUD et la liste des actions en français simple",
   "types": "./types/index.d.ts",
   "author": {

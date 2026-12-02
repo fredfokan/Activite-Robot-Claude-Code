@@ -1,12 +1,13 @@
 {
-  "name": "activite-robot-claude-code",
+  "name": "activite-et-voix",
+  "description": "Claude activité et voix : panneau « Ce que fait Claude » avec robot holographique, liste des actions, micro et haut-parleur",
   "owner": {
     "name": "Frederic Fokan",
     "email": "frederic.fokan@gmail.com"
   },
   "plugins": [
     {
-      "name": "robot-activite",
+      "name": "activite-et-voix",
       "source": "./"
     }
   ]

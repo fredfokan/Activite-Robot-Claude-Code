@@ -3,9 +3,9 @@ import { expect, test } from 'claude-code/testing'
 import { pourApercu, tailleSvg } from './register'
 
 const PANE = {
-  plugin: 'robot-activite',
+  plugin: 'activite-et-voix',
   component: 'Pane',
-  requestId: 'robot-activite',
+  requestId: 'activite-et-voix',
   props: {
     title: 'Ce que fait Claude',
     isFocused: false,
