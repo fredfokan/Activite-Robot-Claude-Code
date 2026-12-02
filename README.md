@@ -25,9 +25,9 @@ Mod pour Claude Code. Il ajoute à droite de la conversation un panneau **« Ce 
 
 | Où | Comment |
 |---|---|
-| Session Claude Code (terminal) | `/plugin install robot-activite --marketplace fredfokan/Activite-Robot-Claude-Code`, répondre `y` pour ajouter le catalogue, puis Entrée pour la portée « utilisateur » |
-| Shell | `claude plugin install robot-activite --marketplace fredfokan/Activite-Robot-Claude-Code` |
-| Claude Desktop | **+** à côté de la zone de saisie → **Plugins** → **Add marketplace** avec `fredfokan/Activite-Robot-Claude-Code` → **Add plugin** |
+| Session Claude Code (terminal) | `/plugin install robot-activite --marketplace fredfokan/Claude-activite-et-voix`, répondre `y` pour ajouter le catalogue, puis Entrée pour la portée « utilisateur » |
+| Shell | `claude plugin install robot-activite --marketplace fredfokan/Claude-activite-et-voix` |
+| Claude Desktop | **+** à côté de la zone de saisie → **Plugins** → **Add marketplace** avec `fredfokan/Claude-activite-et-voix` → **Add plugin** |
 
 La partie voix demande en plus un serveur MCP `voix` : voir [Prérequis : le serveur MCP `voix`](#prérequis--le-serveur-mcp-voix).
 
